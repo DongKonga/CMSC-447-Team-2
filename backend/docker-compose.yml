@@ -32,7 +32,7 @@ services:
     # the container. That lets you look inside the database with a tool
     # like pgAdmin or DBeaver if you want to.
     ports:
-      - "5432:5432"
+      - "5433:5432"
 
     volumes:
       # Save the database files in a named storage area called db_data.

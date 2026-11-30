@@ -181,19 +181,59 @@ export const authService = {
         throw fetchErr;
       }
 
-      // If backend network is unreachable: check offline default credentials for UMBCAdmin
+      // If backend network is unreachable: check offline default credentials & custom users
       console.warn("Backend authentication unreachable, checking offline validation:", fetchErr);
-      if (trimmedUser.toLowerCase() === "umbcadmin" && password === "Admin123!") {
+      const lowerUser = trimmedUser.toLowerCase();
+      if (lowerUser === "umbcadmin" && password === "Admin123!") {
         backendUser = {
           user_id: 1,
           username: "UMBCAdmin",
           role: "admin",
           full_name: "UMBC System Administrator",
         };
+      } else if (lowerUser === "retro" && password === "Employee123!") {
+        backendUser = {
+          user_id: 2,
+          username: "retro",
+          role: "employee",
+          full_name: "Retro Staff Inspector",
+        };
+      } else if (lowerUser === "student_guest" && password === "User123!") {
+        backendUser = {
+          user_id: 3,
+          username: "student_guest",
+          role: "user",
+          full_name: "Standard Campus Visitor",
+        };
       } else {
-        throw new Error(
-          "Unable to reach the authentication server and credentials could not be verified."
-        );
+        // Check offline custom users created in Admin Control
+        let customUserFound = false;
+        try {
+          const stored = localStorage.getItem("umbc_offline_custom_users");
+          if (stored) {
+            const list = JSON.parse(stored);
+            const match = list.find(
+              (u: any) => u.username.toLowerCase() === lowerUser && u.password === password
+            );
+            if (match) {
+              backendUser = {
+                user_id: match.user_id,
+                username: match.username,
+                role: match.role,
+                full_name: match.full_name,
+              };
+              customUserFound = true;
+            }
+          }
+        } catch (e) {
+          console.warn("Could not read offline custom users:", e);
+        }
+
+        if (!customUserFound) {
+          throw new Error(
+            "Invalid username or password. Please verify your credentials."
+          );
+        }
       }
     }
 

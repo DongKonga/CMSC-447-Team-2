@@ -134,6 +134,38 @@ def ensure_tables():
                     """,
                     ("UMBCAdmin", admin_hash),
                 )
+
+            # Seed pre-existing employee "retro" with password "Employee123!" if not already present
+            existing_retro = conn.execute(
+                "SELECT user_id FROM users WHERE LOWER(username) = LOWER(%s)",
+                ("retro",),
+            ).fetchone()
+
+            if not existing_retro:
+                retro_hash = hash_password("Employee123!")
+                conn.execute(
+                    """
+                    INSERT INTO users (username, password_hash, role, full_name)
+                    VALUES (%s, %s, 'employee', 'Retro Staff Inspector')
+                    """,
+                    ("retro", retro_hash),
+                )
+
+            # Seed pre-existing normal user "student_guest" with password "User123!" if not already present
+            existing_guest = conn.execute(
+                "SELECT user_id FROM users WHERE LOWER(username) = LOWER(%s)",
+                ("student_guest",),
+            ).fetchone()
+
+            if not existing_guest:
+                guest_hash = hash_password("User123!")
+                conn.execute(
+                    """
+                    INSERT INTO users (username, password_hash, role, full_name)
+                    VALUES (%s, %s, 'user', 'Standard Campus Visitor')
+                    """,
+                    ("student_guest", guest_hash),
+                )
     except Exception:
         pass
 

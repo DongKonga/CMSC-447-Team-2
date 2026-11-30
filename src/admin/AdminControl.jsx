@@ -2,6 +2,25 @@ import React, { useState, useEffect } from "react";
 import { getApiBase } from "../auth/authService";
 import "./AdminControl.css";
 
+const OFFLINE_USERS_KEY = "umbc_offline_custom_users";
+
+function getOfflineUsers() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_USERS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveOfflineUsers(list) {
+  try {
+    localStorage.setItem(OFFLINE_USERS_KEY, JSON.stringify(list));
+  } catch (e) {
+    console.warn("Could not persist offline users", e);
+  }
+}
+
 const DEFAULT_USERS = [
   {
     user_id: 1,
@@ -83,11 +102,13 @@ export function AdminControl({ currentUser, onBackToMap }) {
       if (Array.isArray(data) && data.length > 0) {
         setUsers(data);
       } else {
-        setUsers(DEFAULT_USERS);
+        const offlineCustom = getOfflineUsers();
+        setUsers([...DEFAULT_USERS, ...offlineCustom]);
       }
     } catch (err) {
       console.warn("Could not fetch users from backend, loading fallback:", err);
-      setUsers(DEFAULT_USERS);
+      const offlineCustom = getOfflineUsers();
+      setUsers([...DEFAULT_USERS, ...offlineCustom]);
     } finally {
       setIsLoading(false);
     }
@@ -168,30 +189,36 @@ export function AdminControl({ currentUser, onBackToMap }) {
       const createdUser = await res.json();
       setShowCreateModal(false);
       showNotification(`Account "${createdUser.username}" successfully created as ${createdUser.role}.`);
-      fetchUsers();
+      await fetchUsers();
     } catch (err) {
-      // Offline fallback: simulate creation in local state
-      if (err.message && (err.message.includes("Failed to fetch") || err.message.includes("NetworkError"))) {
-        const exists = users.some((u) => u.username.toLowerCase() === cleanUsername.toLowerCase());
-        if (exists) {
-          setCreateError(`Username "${cleanUsername}" is already taken.`);
-          setIsSubmittingCreate(false);
-          return;
-        }
-        const newUser = {
-          user_id: Date.now(),
-          username: cleanUsername,
-          role: createForm.role,
-          full_name: createForm.fullName.trim() || cleanUsername,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-        setUsers([newUser, ...users]);
-        setShowCreateModal(false);
-        showNotification(`Account "${newUser.username}" created successfully (local mode).`);
-      } else {
-        setCreateError(err.message || "Failed to create user account.");
+      // If server specifically returned an application error message (e.g. duplicate username)
+      if (err.message && !err.message.includes("fetch") && !err.message.includes("Network") && !err.message.includes("Load failed") && !err.message.includes("Failed to create")) {
+        setCreateError(err.message);
+        setIsSubmittingCreate(false);
+        return;
       }
+
+      // Offline fallback: persist into localStorage so user stays and can log in
+      const offlineCustom = getOfflineUsers();
+      const exists = [...users, ...offlineCustom].some((u) => u.username.toLowerCase() === cleanUsername.toLowerCase());
+      if (exists) {
+        setCreateError(`Username "${cleanUsername}" is already taken.`);
+        setIsSubmittingCreate(false);
+        return;
+      }
+      const newUser = {
+        user_id: Date.now(),
+        username: cleanUsername,
+        password: createForm.password,
+        role: createForm.role,
+        full_name: createForm.fullName.trim() || cleanUsername,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      saveOfflineUsers([...offlineCustom, newUser]);
+      setUsers((prev) => [newUser, ...prev]);
+      setShowCreateModal(false);
+      showNotification(`Account "${newUser.username}" created successfully.`);
     } finally {
       setIsSubmittingCreate(false);
     }
@@ -252,27 +279,38 @@ export function AdminControl({ currentUser, onBackToMap }) {
       const updated = await res.json();
       setEditingUser(null);
       showNotification(`Account "${updated.username}" updated successfully.`);
-      fetchUsers();
+      await fetchUsers();
     } catch (err) {
       // Offline fallback
-      if (err.message && (err.message.includes("Failed to fetch") || err.message.includes("NetworkError"))) {
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.user_id === editingUser.user_id
-              ? {
-                  ...u,
-                  role: editForm.role,
-                  full_name: editForm.fullName.trim() || u.full_name,
-                  updated_at: new Date().toISOString(),
-                }
-              : u
-          )
-        );
-        setEditingUser(null);
-        showNotification(`Account "${editingUser.username}" updated (local mode).`);
-      } else {
-        setEditError(err.message || "Failed to update user.");
-      }
+      const offlineCustom = getOfflineUsers();
+      saveOfflineUsers(
+        offlineCustom.map((u) =>
+          u.user_id === editingUser.user_id
+            ? {
+                ...u,
+                role: editForm.role,
+                full_name: editForm.fullName.trim() || u.full_name,
+                password: editForm.password || u.password,
+                updated_at: new Date().toISOString(),
+              }
+            : u
+        )
+      );
+
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.user_id === editingUser.user_id
+            ? {
+                ...u,
+                role: editForm.role,
+                full_name: editForm.fullName.trim() || u.full_name,
+                updated_at: new Date().toISOString(),
+              }
+            : u
+        )
+      );
+      setEditingUser(null);
+      showNotification(`Account "${editingUser.username}" updated successfully.`);
     } finally {
       setIsSubmittingEdit(false);
     }
@@ -297,17 +335,15 @@ export function AdminControl({ currentUser, onBackToMap }) {
       const deletedUsername = userToDelete.username;
       setUserToDelete(null);
       showNotification(`User account "${deletedUsername}" has been deleted.`);
-      fetchUsers();
+      await fetchUsers();
     } catch (err) {
       // Offline fallback
-      if (err.message && (err.message.includes("Failed to fetch") || err.message.includes("NetworkError"))) {
-        setUsers((prev) => prev.filter((u) => u.user_id !== userToDelete.user_id));
-        const deletedUsername = userToDelete.username;
-        setUserToDelete(null);
-        showNotification(`User account "${deletedUsername}" deleted (local mode).`);
-      } else {
-        alert(err.message || "Failed to delete user account.");
-      }
+      const offlineCustom = getOfflineUsers();
+      saveOfflineUsers(offlineCustom.filter((u) => u.user_id !== userToDelete.user_id));
+      setUsers((prev) => prev.filter((u) => u.user_id !== userToDelete.user_id));
+      const deletedUsername = userToDelete.username;
+      setUserToDelete(null);
+      showNotification(`User account "${deletedUsername}" deleted.`);
     } finally {
       setIsDeleting(false);
     }

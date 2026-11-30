@@ -196,13 +196,16 @@ export function App() {
         content: layer.popupTemplate?.content || "{*}",
       })
 
-      if (Array.isArray(layer.popupTemplate.content)) {
-        layer.popupTemplate.content.push(inspectionReportButtonContent)
-      } else {
-        layer.popupTemplate.content = [
-          { type: "fields" },
-          inspectionReportButtonContent,
-        ]
+      // Completely omit "Conduct Inspection" button for normal users
+      if (!isNormalUser) {
+        if (Array.isArray(layer.popupTemplate.content)) {
+          layer.popupTemplate.content.push(inspectionReportButtonContent)
+        } else {
+          layer.popupTemplate.content = [
+            { type: "fields" },
+            inspectionReportButtonContent,
+          ]
+        }
       }
     }
 
@@ -242,26 +245,21 @@ export function App() {
           ></calcite-action>
         )}
 
-        {/* View Past Reports: disabled for normal users */}
-        <calcite-action
-          slot="content-end"
-          icon="files"
-          text="View Past Reports"
-          text-enabled
-          disabled={currentUser?.role === "user" ? true : undefined}
-          title={
-            currentUser?.role === "user"
-              ? "Past reports archive is restricted to Employee and Admin accounts."
-              : "View Past Reports"
-          }
-          onClick={() => {
-            if (currentUser?.role === "user") return
-            const url = new URL(window.location.href)
-            url.searchParams.set("view", "archive")
-            window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
-            setViewMode("archive")
-          }}
-        ></calcite-action>
+        {/* View Past Reports: completely removed for normal users (only visible to Admin & Employee) */}
+        {currentUser?.role !== "user" && (
+          <calcite-action
+            slot="content-end"
+            icon="files"
+            text="View Past Reports"
+            text-enabled
+            onClick={() => {
+              const url = new URL(window.location.href)
+              url.searchParams.set("view", "archive")
+              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+              setViewMode("archive")
+            }}
+          ></calcite-action>
+        )}
 
         <calcite-action
           slot="content-end"
