@@ -38,6 +38,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 
 # Our own helper files.
+from app.auth import hash_password, verify_password
 from app.db import get_connection
 from app.emailer import (
     build_failed_inspection_email,
@@ -48,6 +49,11 @@ from app.schemas import (
     InspectionCreate,
     InspectionOut,
     InspectionPdfOut,
+    LoginResponse,
+    UserCreate,
+    UserLogin,
+    UserOut,
+    UserUpdate,
     WorkOrderCreate,
     WorkOrderOut,
 )
@@ -80,11 +86,12 @@ app.add_middleware(
 
 def ensure_tables():
     """
-    Ensure the inspection_pdfs table exists in PostgreSQL.
-    Safe to call repeatedly; creates table if missing so no manual wipe is needed.
+    Ensure required tables exist in PostgreSQL and pre-seed UMBCAdmin.
+    Safe to call repeatedly; creates tables and indexes if missing so no manual wipe is needed.
     """
     try:
         with get_connection() as conn:
+            # Inspection PDFs table
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS inspection_pdfs (
                     report_id   INT PRIMARY KEY REFERENCES inspection_reports(report_id) ON DELETE CASCADE,
@@ -95,6 +102,38 @@ def ensure_tables():
                 CREATE INDEX IF NOT EXISTS inspection_pdfs_report_idx
                     ON inspection_pdfs (report_id);
             """)
+
+            # Users table
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id       SERIAL PRIMARY KEY,
+                    username      VARCHAR(50)  UNIQUE NOT NULL,
+                    password_hash VARCHAR(255) NOT NULL,
+                    role          VARCHAR(20)  NOT NULL DEFAULT 'user'
+                                  CHECK (role IN ('admin', 'employee', 'user')),
+                    full_name     VARCHAR(100),
+                    created_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS users_username_idx
+                    ON users (username);
+            """)
+
+            # Seed pre-existing admin "UMBCAdmin" with password "Admin123!" if not already present
+            existing_admin = conn.execute(
+                "SELECT user_id FROM users WHERE LOWER(username) = LOWER(%s)",
+                ("UMBCAdmin",),
+            ).fetchone()
+
+            if not existing_admin:
+                admin_hash = hash_password("Admin123!")
+                conn.execute(
+                    """
+                    INSERT INTO users (username, password_hash, role, full_name)
+                    VALUES (%s, %s, 'admin', 'UMBC System Administrator')
+                    """,
+                    ("UMBCAdmin", admin_hash),
+                )
     except Exception:
         pass
 
@@ -391,3 +430,151 @@ def get_work_order(work_order_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="Work order not found")
     return row
+
+
+# ============================================================
+# AUTHENTICATION & USER MANAGEMENT (RBAC)
+# Roles:
+#   - admin: create/update users, work orders, stormwater reports, map
+#   - employee: work orders, stormwater reports, map
+#   - user: map view only
+# ============================================================
+
+@app.post("/api/v1/auth/login", response_model=LoginResponse)
+def login_user(creds: UserLogin):
+    """
+    Authenticate user credentials against PostgreSQL.
+    Returns the user object including their role (admin, employee, user).
+    Rejects invalid credentials with 401 Unauthorized.
+    """
+    ensure_tables()
+    with get_connection() as conn:
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE LOWER(username) = LOWER(%s)",
+            (creds.username.strip(),),
+        ).fetchone()
+
+    if not user_row or not verify_password(creds.password, user_row["password_hash"]):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password.",
+        )
+
+    return {
+        "status": "ok",
+        "user": user_row,
+    }
+
+
+@app.get("/api/v1/users", response_model=list[UserOut])
+def list_users():
+    """List all user accounts in the system, ordered by user_id."""
+    ensure_tables()
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY user_id ASC").fetchall()
+    return rows
+
+
+@app.post("/api/v1/users", response_model=UserOut, status_code=201)
+def create_user(user_in: UserCreate):
+    """
+    Create a new user account with role assignment (admin, employee, user).
+    Rejects duplicate usernames.
+    """
+    ensure_tables()
+    clean_username = user_in.username.strip()
+
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT user_id FROM users WHERE LOWER(username) = LOWER(%s)",
+            (clean_username,),
+        ).fetchone()
+
+        if existing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"An account with username '{clean_username}' already exists.",
+            )
+
+        pw_hash = hash_password(user_in.password)
+        saved = conn.execute(
+            """
+            INSERT INTO users (username, password_hash, role, full_name)
+            VALUES (%s, %s, %s, %s)
+            RETURNING *
+            """,
+            (clean_username, pw_hash, user_in.role, user_in.full_name),
+        ).fetchone()
+
+    return saved
+
+
+@app.put("/api/v1/users/{user_id}", response_model=UserOut)
+def update_user(user_id: int, updates: UserUpdate):
+    """
+    Update an existing user's role, display name, or password.
+    Safeguards: The primary UMBCAdmin account cannot be demoted from admin.
+    """
+    ensure_tables()
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT * FROM users WHERE user_id = %s",
+            (user_id,),
+        ).fetchone()
+
+        if not existing:
+            raise HTTPException(status_code=404, detail="User account not found.")
+
+        # Safeguard UMBCAdmin from demotion
+        if existing["username"].lower() == "umbcadmin" and updates.role and updates.role != "admin":
+            raise HTTPException(
+                status_code=400,
+                detail="The primary UMBCAdmin account cannot be demoted from admin.",
+            )
+
+        new_role = updates.role if updates.role is not None else existing["role"]
+        new_name = updates.full_name if updates.full_name is not None else existing["full_name"]
+        new_hash = hash_password(updates.password) if updates.password else existing["password_hash"]
+
+        updated = conn.execute(
+            """
+            UPDATE users
+            SET role = %s,
+                full_name = %s,
+                password_hash = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = %s
+            RETURNING *
+            """,
+            (new_role, new_name, new_hash, user_id),
+        ).fetchone()
+
+    return updated
+
+
+@app.delete("/api/v1/users/{user_id}")
+def delete_user(user_id: int):
+    """
+    Delete a user account.
+    Safeguards: The primary UMBCAdmin account cannot be deleted.
+    """
+    ensure_tables()
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT * FROM users WHERE user_id = %s",
+            (user_id,),
+        ).fetchone()
+
+        if not existing:
+            raise HTTPException(status_code=404, detail="User account not found.")
+
+        if existing["username"].lower() == "umbcadmin":
+            raise HTTPException(
+                status_code=400,
+                detail="The primary UMBCAdmin account cannot be deleted.",
+            )
+
+        conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+
+    return {"status": "deleted", "user_id": user_id}
+

@@ -30,6 +30,9 @@ import { InspectionReport } from "./inspection/InspectionReport"
 // Reports Archive Component
 import { ReportsArchive } from "./archive/ReportsArchive"
 
+// Admin Control Component
+import { AdminControl } from "./admin/AdminControl"
+
 export function App() {
   const [currentUser, setCurrentUser] = useState(() =>
     authService.getCurrentUser()
@@ -38,7 +41,7 @@ export function App() {
   const [navDescription, setNavDescription] = useState("")
   const mapRef = useRef(null)
 
-  // Route/view handling: check if opened with ?view=inspection
+  // Route/view handling: check if opened with ?view=inspection | archive | admin
   const [viewMode, setViewMode] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     return params.get("view") || "map"
@@ -54,36 +57,75 @@ export function App() {
     return <LoginPage onLoginSuccess={(user) => setCurrentUser(user)} />
   }
 
+  // If admin control requested, render AdminControl (Admin role only)
+  if (viewMode === "admin") {
+    if (currentUser?.role !== "admin") {
+      const url = new URL(window.location.href)
+      url.searchParams.delete("view")
+      window.history.pushState({}, "", url.pathname)
+      setViewMode("map")
+    } else {
+      return (
+        <AdminControl
+          currentUser={currentUser}
+          onBackToMap={() => {
+            const url = new URL(window.location.href)
+            url.searchParams.delete("view")
+            url.searchParams.delete("bmpId")
+            window.history.pushState({}, "", url.pathname)
+            setViewMode("map")
+          }}
+        />
+      )
+    }
+  }
+
   // If inspection view requested (e.g. redirected or new tab), render InspectionReport
   if (viewMode === "inspection") {
-    return (
-      <InspectionReport
-        currentUser={currentUser}
-        onBackToMap={() => {
-          const url = new URL(window.location.href)
-          url.searchParams.delete("view")
-          url.searchParams.delete("bmpId")
-          window.history.pushState({}, "", url.pathname)
-          setViewMode("map")
-        }}
-      />
-    )
+    if (currentUser?.role === "user") {
+      const url = new URL(window.location.href)
+      url.searchParams.delete("view")
+      url.searchParams.delete("bmpId")
+      window.history.pushState({}, "", url.pathname)
+      setViewMode("map")
+    } else {
+      return (
+        <InspectionReport
+          currentUser={currentUser}
+          onBackToMap={() => {
+            const url = new URL(window.location.href)
+            url.searchParams.delete("view")
+            url.searchParams.delete("bmpId")
+            window.history.pushState({}, "", url.pathname)
+            setViewMode("map")
+          }}
+        />
+      )
+    }
   }
 
   // If reports archive view requested, render ReportsArchive
   if (viewMode === "archive") {
-    return (
-      <ReportsArchive
-        currentUser={currentUser}
-        onBackToMap={() => {
-          const url = new URL(window.location.href)
-          url.searchParams.delete("view")
-          url.searchParams.delete("bmpId")
-          window.history.pushState({}, "", url.pathname)
-          setViewMode("map")
-        }}
-      />
-    )
+    if (currentUser?.role === "user") {
+      const url = new URL(window.location.href)
+      url.searchParams.delete("view")
+      url.searchParams.delete("bmpId")
+      window.history.pushState({}, "", url.pathname)
+      setViewMode("map")
+    } else {
+      return (
+        <ReportsArchive
+          currentUser={currentUser}
+          onBackToMap={() => {
+            const url = new URL(window.location.href)
+            url.searchParams.delete("view")
+            url.searchParams.delete("bmpId")
+            window.history.pushState({}, "", url.pathname)
+            setViewMode("map")
+          }}
+        />
+      )
+    }
   }
 
   const handleViewReady = async (event) => {
@@ -108,29 +150,37 @@ export function App() {
     )
 
     // Create Popup Button: Conduct Inspection Report
+    const isNormalUser = currentUser?.role === "user"
     const inspectionReportButtonContent = new CustomContent({
       creator: (event) => {
         const graphic = event.graphic || event
         const attributes = graphic.attributes || {}
 
         const button = document.createElement("calcite-button")
-        button.textContent = "Conduct Inspection Report"
+        button.textContent = isNormalUser
+          ? "Conduct Inspection (Restricted to Staff)"
+          : "Conduct Inspection Report"
         button.width = "full"
         button.scale = "l"
-        button.appearance = "solid"
+        button.appearance = isNormalUser ? "outline" : "solid"
         button.style.marginTop = "12px"
         button.style.setProperty("--calcite-font-weight-normal", "bold")
 
-        button.addEventListener("click", () => {
-          const bmpId = attributes.BMP_ID || attributes.Facility_N || "BMP"
-          // Store both general active BMP and keyed BMP attributes so concurrent tabs never overwrite each other
-          sessionStorage.setItem("active_inspection_bmp", JSON.stringify(attributes))
-          sessionStorage.setItem("active_inspection_bmp_" + bmpId, JSON.stringify(attributes))
+        if (isNormalUser) {
+          button.disabled = true
+          button.title = "Inspection reports are restricted to Employee and Admin accounts."
+        } else {
+          button.addEventListener("click", () => {
+            const bmpId = attributes.BMP_ID || attributes.Facility_N || "BMP"
+            // Store both general active BMP and keyed BMP attributes so concurrent tabs never overwrite each other
+            sessionStorage.setItem("active_inspection_bmp", JSON.stringify(attributes))
+            sessionStorage.setItem("active_inspection_bmp_" + bmpId, JSON.stringify(attributes))
 
-          // Open inspection form in a new tab as requested
-          const targetUrl = `${window.location.origin}${window.location.pathname}?view=inspection&bmpId=${encodeURIComponent(bmpId)}`
-          window.open(targetUrl, "_blank")
-        })
+            // Open inspection form in a new tab as requested
+            const targetUrl = `${window.location.origin}${window.location.pathname}?view=inspection&bmpId=${encodeURIComponent(bmpId)}`
+            window.open(targetUrl, "_blank")
+          })
+        }
 
         return button
       },
@@ -176,12 +226,36 @@ export function App() {
           slot="logo"
         ></calcite-navigation-logo>
 
+        {/* Admin Control: ONLY visible to Admin users, positioned right next to View Past Reports */}
+        {currentUser?.role === "admin" && (
+          <calcite-action
+            slot="content-end"
+            icon="user-management"
+            text="Admin Control"
+            text-enabled
+            onClick={() => {
+              const url = new URL(window.location.href)
+              url.searchParams.set("view", "admin")
+              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+              setViewMode("admin")
+            }}
+          ></calcite-action>
+        )}
+
+        {/* View Past Reports: disabled for normal users */}
         <calcite-action
           slot="content-end"
           icon="files"
           text="View Past Reports"
           text-enabled
+          disabled={currentUser?.role === "user" ? true : undefined}
+          title={
+            currentUser?.role === "user"
+              ? "Past reports archive is restricted to Employee and Admin accounts."
+              : "View Past Reports"
+          }
           onClick={() => {
+            if (currentUser?.role === "user") return
             const url = new URL(window.location.href)
             url.searchParams.set("view", "archive")
             window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
@@ -192,7 +266,11 @@ export function App() {
         <calcite-action
           slot="content-end"
           icon="user"
-          text={currentUser?.displayName || currentUser?.username ? `User: ${currentUser.displayName || currentUser.username}` : "Account"}
+          text={
+            currentUser?.displayName || currentUser?.username
+              ? `${currentUser.displayName || currentUser.username} (${currentUser.role || "user"})`
+              : "Account"
+          }
           text-enabled
         ></calcite-action>
 

@@ -112,3 +112,26 @@ CREATE TABLE IF NOT EXISTS inspection_pdfs (
 
 CREATE INDEX IF NOT EXISTS inspection_pdfs_report_idx
     ON inspection_pdfs (report_id);
+
+
+-- ------------------------------------------------------------
+-- TABLE 4: users
+-- User accounts for role-based system access:
+--   - admin: full access (create/update users, work orders, stormwater reports, map)
+--   - employee: work orders, stormwater reports, map
+--   - user: normal read-only map access
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+    user_id       SERIAL PRIMARY KEY,
+    username      VARCHAR(50)  UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    role          VARCHAR(20)  NOT NULL DEFAULT 'user'
+                  CHECK (role IN ('admin', 'employee', 'user')),
+    full_name     VARCHAR(100),
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS users_username_idx
+    ON users (username);
+

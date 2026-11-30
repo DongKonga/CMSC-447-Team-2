@@ -225,3 +225,88 @@ def test_get_missing_pdf_returns_404():
     res = client.get("/api/v1/inspections/999999/pdf")
     assert res.status_code == 404
 
+
+# ---------- Authentication & User Management Tests ----------
+
+def test_umbcadmin_login_success():
+    res = client.post("/api/v1/auth/login", json={"username": "UMBCAdmin", "password": "Admin123!"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "ok"
+    assert data["user"]["username"] == "UMBCAdmin"
+    assert data["user"]["role"] == "admin"
+
+
+def test_login_with_invalid_credentials_returns_401():
+    res = client.post("/api/v1/auth/login", json={"username": "UMBCAdmin", "password": "WrongPassword"})
+    assert res.status_code == 401
+    assert "Invalid username or password" in res.json()["detail"]
+
+
+def test_login_nonexistent_user_returns_401():
+    res = client.post("/api/v1/auth/login", json={"username": "nonexistent_user", "password": "AnyPassword"})
+    assert res.status_code == 401
+
+
+def test_user_lifecycle_create_update_delete():
+    # 1. Create a new employee account
+    test_user = {
+        "username": "test_employee_447",
+        "password": "EmpPassword123",
+        "role": "employee",
+        "full_name": "Test Field Employee",
+    }
+    create_res = client.post("/api/v1/users", json=test_user)
+    assert create_res.status_code == 201
+    user_data = create_res.json()
+    user_id = user_data["user_id"]
+    assert user_data["username"] == "test_employee_447"
+    assert user_data["role"] == "employee"
+
+    # 2. Login as the newly created employee
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"username": "test_employee_447", "password": "EmpPassword123"},
+    )
+    assert login_res.status_code == 200
+    assert login_res.json()["user"]["role"] == "employee"
+
+    # 3. Duplicate username should be rejected
+    dup_res = client.post("/api/v1/users", json=test_user)
+    assert dup_res.status_code == 400
+
+    # 4. Update the user (promote to admin, change name)
+    upd_res = client.put(
+        f"/api/v1/users/{user_id}",
+        json={"role": "user", "full_name": "Updated Normal User"},
+    )
+    assert upd_res.status_code == 200
+    assert upd_res.json()["role"] == "user"
+    assert upd_res.json()["full_name"] == "Updated Normal User"
+
+    # 5. Delete the test user
+    del_res = client.delete(f"/api/v1/users/{user_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["status"] == "deleted"
+
+
+def test_umbcadmin_safeguards_prevent_deletion_and_demotion():
+    # Fetch UMBCAdmin
+    users_res = client.get("/api/v1/users")
+    assert users_res.status_code == 200
+    admin_user = next((u for u in users_res.json() if u["username"].lower() == "umbcadmin"), None)
+    assert admin_user is not None
+
+    admin_id = admin_user["user_id"]
+
+    # Attempting to delete UMBCAdmin must fail
+    del_res = client.delete(f"/api/v1/users/{admin_id}")
+    assert del_res.status_code == 400
+    assert "cannot be deleted" in del_res.json()["detail"]
+
+    # Attempting to demote UMBCAdmin must fail
+    demote_res = client.put(f"/api/v1/users/{admin_id}", json={"role": "employee"})
+    assert demote_res.status_code == 400
+    assert "cannot be demoted" in demote_res.json()["detail"]
+
+
