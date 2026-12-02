@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from "react";
-import { authService } from "./auth/authService";
+import React, { useState } from "react";
+import { authService } from "../auth/authService";
 import "./Login.css";
 
-export function LoginPage({ onLoginSuccess, sessionNotice = "" }) {
+export function Login({ onLoginSuccess }) {
   const [username, setUsername] = useState(
     authService.getSavedWorkstationUsername() || ""
   );
@@ -10,13 +10,7 @@ export function LoginPage({ onLoginSuccess, sessionNotice = "" }) {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(sessionNotice || "");
-
-  useEffect(() => {
-    if (sessionNotice) {
-      setError(sessionNotice);
-    }
-  }, [sessionNotice]);
+  const [error, setError] = useState("");
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
@@ -163,5 +157,5 @@ export function LoginPage({ onLoginSuccess, sessionNotice = "" }) {
   );
 }
 
-export { LoginPage as Login };
-export default LoginPage;
+export { Login as LoginPage };
+export default Login;

@@ -4,12 +4,17 @@ import { useState, useRef, useEffect } from "react"
 import "@arcgis/map-components/components/arcgis-expand"
 import "@arcgis/map-components/components/arcgis-legend"
 import "@arcgis/map-components/components/arcgis-map"
+import "@arcgis/map-components/components/arcgis-popup"
 import "@arcgis/map-components/components/arcgis-search"
 import "@arcgis/map-components/components/arcgis-zoom"
 import "@arcgis/charts-components/components/arcgis-chart"
+import "@esri/calcite-components/components/calcite-dropdown"
+import "@esri/calcite-components/components/calcite-dropdown-group"
+import "@esri/calcite-components/components/calcite-dropdown-item"
 import "@esri/calcite-components/components/calcite-shell"
 import "@esri/calcite-components/components/calcite-navigation"
 import "@esri/calcite-components/components/calcite-navigation-logo"
+import "@esri/calcite-components/components/calcite-navigation-user"
 import "@esri/calcite-components/components/calcite-action"
 
 // Import modules and types from the SDK's core API
@@ -22,7 +27,7 @@ import SimpleLineSymbol from "@arcgis/core/symbols/SimpleLineSymbol.js"
 
 // Auth and Login components (Simple username/password login)
 import { authService } from "./auth/authService"
-import { LoginPage } from "./LoginPage"
+import { LoginPage } from "./login/LoginPage"
 
 // Inspection Report Component
 import { InspectionReport } from "./inspection/InspectionReport"
@@ -205,8 +210,10 @@ export function App() {
         button.width = "full"
         button.scale = "l"
         button.appearance = "solid"
+        button.round = "true"
         button.style.marginTop = "12px"
         button.style.setProperty("--calcite-font-weight-normal", "bold")
+        button.style.setProperty("--calcite-button-corner-radius", "7px")
 
         button.addEventListener("click", () => {
           const currentSessionUser = authService.getCurrentUser()
@@ -270,56 +277,57 @@ export function App() {
           slot="logo"
         ></calcite-navigation-logo>
 
-        {/* Admin Control: ONLY visible to Admin users, positioned right next to View Past Reports */}
-        {currentUser?.role === "admin" && (
-          <calcite-action
-            slot="content-end"
-            icon="user-management"
-            text="Admin Control"
-            text-enabled
-            onClick={() => {
-              const url = new URL(window.location.href)
-              url.searchParams.set("view", "admin")
-              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
-              setViewMode("admin")
+        <calcite-dropdown slot="user" placement="bottom-end">
+          <calcite-navigation-user
+            slot="trigger"
+            full-name={currentUser?.displayName ? currentUser.displayName : ""}
+            username={currentUser?.username ? "@" + currentUser.username : ""}
+            // TODO: Change this to reflect permissions color scheme
+            style={{
+              "--calcite-avatar-background-color": "#0374b0"
             }}
-          ></calcite-action>
-        )}
+          ></calcite-navigation-user>
 
-        {/* View Past Reports: completely removed for normal users (only visible to Admin & Employee) */}
-        {currentUser?.role !== "user" && (
-          <calcite-action
-            slot="content-end"
-            icon="files"
-            text="View Past Reports"
-            text-enabled
-            onClick={() => {
-              const url = new URL(window.location.href)
-              url.searchParams.set("view", "archive")
-              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
-              setViewMode("archive")
-            }}
-          ></calcite-action>
-        )}
+          <calcite-dropdown-group selection-mode="none">
+            
+            {/* View Past Reports: completely removed for normal users (only visible to Admin & Employee) */}
+            {currentUser?.role !== "user" && (
+              <calcite-dropdown-item
+                icon-start="files"
+                onClick={() => {
+                  const url = new URL(window.location.href)
+                  url.searchParams.set("view", "archive")
+                  window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+                  setViewMode("archive")
+                }}
+              >
+                View Past Reports
+              </calcite-dropdown-item>
+            )}
 
-        <calcite-action
-          slot="content-end"
-          icon="user"
-          text={
-            currentUser?.displayName || currentUser?.username
-              ? `${currentUser.displayName || currentUser.username} (${currentUser.role || "user"})`
-              : "Account"
-          }
-          text-enabled
-        ></calcite-action>
+            {/* Admin Control: ONLY visible to Admin users, positioned under user dropdown menu */}
+            {currentUser?.role === "admin" && (
+              <calcite-dropdown-item
+                icon-start="premium-content-user-credit"
+                onClick={() => {
+                  const url = new URL(window.location.href)
+                  url.searchParams.set("view", "admin")
+                  window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+                  setViewMode("admin")
+                }}
+              >
+                Admin Control
+              </calcite-dropdown-item>
+            )}
 
-        <calcite-action
-          slot="content-end"
-          icon="sign-out"
-          text="Log Out"
-          text-enabled
-          onClick={handleLogout}
-        ></calcite-action>
+            <calcite-dropdown-item
+              icon-start="sign-out"
+              onClick={handleLogout}
+            >
+              Log Out
+            </calcite-dropdown-item>
+          </calcite-dropdown-group>
+        </calcite-dropdown>
       </calcite-navigation>
 
       {/* The Map component fits to the size of the parent element  */}
@@ -329,6 +337,7 @@ export function App() {
         popup-component-enabled
         onarcgisViewReadyChange={handleViewReady}
       >
+        <arcgis-popup slot="popup" hide-feature-navigation></arcgis-popup>
         <arcgis-zoom slot="bottom-right" />
         <arcgis-search slot="top-left" />
         <arcgis-expand slot="top-right">
