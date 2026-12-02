@@ -3,6 +3,7 @@ import { getAllReports, getReportById, getApiBase } from "../inspection/reportSt
 import { authService } from "../auth/authService";
 import { generateInspectionPDF, formatDateToMMDDYYYY } from "../inspection/pdfGenerator";
 import { CHECKLIST_CATEGORIES } from "../inspection/checklistData";
+import { PdfCanvasViewer } from "./PdfCanvasViewer";
 import "./ReportsArchive.css";
 
 /**
@@ -48,6 +49,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
 
   // PDF Modal Viewer state
   const [activePdfUrl, setActivePdfUrl] = useState(null);
+  const [activePdfBlob, setActivePdfBlob] = useState(null);
   const [activeReport, setActiveReport] = useState(null);
   const [isGeneratingPdfModal, setIsGeneratingPdfModal] = useState(false);
 
@@ -284,6 +286,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
     try {
       const blob = await resolvePdfBlob(report);
       const url = URL.createObjectURL(blob);
+      setActivePdfBlob(blob);
       setActivePdfUrl(url);
     } catch (err) {
       console.error("Failed to render PDF preview:", err);
@@ -300,6 +303,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
       URL.revokeObjectURL(activePdfUrl);
     }
     setActivePdfUrl(null);
+    setActivePdfBlob(null);
     setActiveReport(null);
   };
 
@@ -658,7 +662,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
       {/* ======================================================== */}
       {/* INTERACTIVE PDF MODAL VIEWER                              */}
       {/* ======================================================== */}
-      {(activePdfUrl || isGeneratingPdfModal) && (
+      {(activePdfBlob || activePdfUrl || isGeneratingPdfModal) && (
         <div className="archive-modal-overlay" onClick={handleClosePdfPreview}>
           <div
             className="archive-modal-dialog"
@@ -680,6 +684,17 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
               </div>
 
               <div className="archive-modal-actions">
+                {activePdfUrl && (
+                  <button
+                    type="button"
+                    className="modal-action-btn modal-open-tab-btn"
+                    onClick={() => window.open(activePdfUrl, "_blank")}
+                    title="Open full-screen in new tab"
+                  >
+                    <span className="material-symbols-outlined">open_in_new</span>
+                    <span>Open</span>
+                  </button>
+                )}
                 {activeReport && (
                   <button
                     type="button"
@@ -707,6 +722,11 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
                   <span className="material-symbols-outlined spin-icon">progress_activity</span>
                   <p>Rendering inspection document...</p>
                 </div>
+              ) : activePdfBlob ? (
+                <PdfCanvasViewer
+                  pdfBlob={activePdfBlob}
+                  fallbackUrl={activePdfUrl}
+                />
               ) : activePdfUrl ? (
                 <iframe
                   src={activePdfUrl}

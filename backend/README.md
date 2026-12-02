@@ -123,7 +123,7 @@ admin: Manage user accounts, conduct inspections, upload/view PDFs, create work 
 employee: Conduct inspections, upload/view PDFs, create work orders, view map (no user management).
 user: Read-only map viewer (cannot access inspections, report PDFs, work orders, or Admin Control).
 Pre-seeded accounts:
-UMBCAdmin / Admin123! (admin) — always ensured on startup and cannot be deleted or demoted.
+UMBCAdmin / Admin123! (admin) - always ensured on startup and cannot be deleted or demoted.
 Sessions (user_sessions):
 Logging in returns an opaque Bearer token stored in user_sessions (14 days with remember_me: true, 8 hours otherwise).
 Protected routes require Authorization: Bearer <token> and check user_sessions JOIN users on every request. Because user_sessions uses ON DELETE CASCADE, deleted accounts are immediately rejected with 401 Unauthorized across all open tabs/devices, and role changes take effect live (403 Forbidden if downgraded).
