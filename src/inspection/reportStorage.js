@@ -7,6 +7,8 @@
  * and downloading across devices (including iPads, tablets, and desktop workstations).
  */
 
+import { authService } from "../auth/authService";
+
 const DB_NAME = "StormwaterReportsDB";
 const DB_VERSION = 1;
 const STORE_NAME = "reports";
@@ -63,6 +65,12 @@ export function openReportsDB() {
  * @returns {Promise<Object>} The saved report record
  */
 export async function saveReportArchive(reportData, pdfBlob = null) {
+  // Verify the user's account is still active and has staff permissions before saving
+  const verifiedUser = await authService.verifySession();
+  if (!verifiedUser || verifiedUser.role === "user") {
+    throw new Error("Your session is invalid or your account lacks permission to submit inspection reports.");
+  }
+
   const recordId = reportData.id || "insp-" + Date.now();
   const record = {
     ...reportData,
@@ -153,10 +161,14 @@ export async function getAllReports() {
   try {
     const res = await fetch(`${apiBase}/api/v1/inspections`, {
       method: "GET",
-      headers: { "Accept": "application/json" },
+      headers: {
+        Accept: "application/json",
+        ...authService.getAuthHeaders(),
+      },
       // Quick timeout so offline mode doesn't hang the UI
       signal: AbortSignal.timeout(3000),
     });
+    authService.handleUnauthorizedResponse(res);
     if (res.ok) {
       backendReports = await res.json();
     }
@@ -293,7 +305,10 @@ export async function getReportById(id) {
     const reportId = id.replace("backend-", "");
     const apiBase = getApiBase();
     try {
-      const res = await fetch(`${apiBase}/api/v1/inspections/${reportId}`);
+      const res = await fetch(`${apiBase}/api/v1/inspections/${reportId}`, {
+        headers: { ...authService.getAuthHeaders() },
+      });
+      authService.handleUnauthorizedResponse(res);
       if (res.ok) {
         const b = await res.json();
         return {
@@ -388,9 +403,15 @@ async function syncToBackendAPI(record, pdfBlob) {
   try {
     const res = await fetch(`${apiBase}/api/v1/inspections`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...authService.getAuthHeaders(),
+      },
       body: JSON.stringify(payload),
     });
+    if (authService.handleUnauthorizedResponse(res)) {
+      return;
+    }
     if (res.ok) {
       savedInspection = await res.json();
       record.backendReportId = savedInspection.report_id;
@@ -411,10 +432,17 @@ async function syncToBackendAPI(record, pdfBlob) {
         `${apiBase}/api/v1/inspections/${savedInspection.report_id}/pdf?filename=${encodeURIComponent(fileName)}`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/pdf" },
+          headers: {
+            "Content-Type": "application/pdf",
+            ...authService.getAuthHeaders(),
+          },
           body: binaryBlob,
         }
       );
+
+      if (authService.handleUnauthorizedResponse(uploadRes)) {
+        return;
+      }
 
       if (uploadRes.ok) {
         record.hasPdf = true;

@@ -1,4 +1,4 @@
-import { useState, useRef } from "react"
+import { useState, useRef, useEffect } from "react"
 
 // Individual imports for each Map, Chart and Calcite component
 import "@arcgis/map-components/components/arcgis-expand"
@@ -30,60 +30,142 @@ import { InspectionReport } from "./inspection/InspectionReport"
 // Reports Archive Component
 import { ReportsArchive } from "./archive/ReportsArchive"
 
+// Admin Control Component
+import { AdminControl } from "./admin/AdminControl"
+
 export function App() {
   const [currentUser, setCurrentUser] = useState(() =>
     authService.getCurrentUser()
   )
+  const [sessionNotice, setSessionNotice] = useState("")
   const [navHeading, setNavHeading] = useState("")
   const [navDescription, setNavDescription] = useState("")
   const mapRef = useRef(null)
 
-  // Route/view handling: check if opened with ?view=inspection
+  // Route/view handling: check if opened with ?view=inspection | archive | admin
   const [viewMode, setViewMode] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     return params.get("view") || "map"
   })
 
+  // Continuously validate active session against PostgreSQL so deleted or demoted
+  // accounts lose access immediately (even with Remember Me enabled or open tabs).
+  useEffect(() => {
+    const handleInvalidated = (e) => {
+      setCurrentUser(null)
+      setSessionNotice(
+        e?.detail ||
+          "Your account is no longer active or your session expired. Please log in again."
+      )
+    }
+
+    const handleStorageSync = (e) => {
+      if (e.key === "umbc_hydro_gis_session" && !e.newValue) {
+        setCurrentUser(null)
+      }
+    }
+
+    window.addEventListener("umbc-session-invalidated", handleInvalidated)
+    window.addEventListener("storage", handleStorageSync)
+
+    return () => {
+      window.removeEventListener("umbc-session-invalidated", handleInvalidated)
+      window.removeEventListener("storage", handleStorageSync)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!currentUser) return
+
+    let cancelled = false
+    const checkSession = async () => {
+      const verified = await authService.verifySession()
+      if (cancelled) return
+      if (!verified) {
+        setCurrentUser(null)
+        return
+      }
+      if (
+        verified.role !== currentUser.role ||
+        verified.displayName !== currentUser.displayName
+      ) {
+        setCurrentUser(verified)
+      }
+    }
+
+    checkSession()
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        checkSession()
+      }
+    }
+
+    window.addEventListener("focus", checkSession)
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus)
+    const intervalId = setInterval(checkSession, 10000)
+
+    return () => {
+      cancelled = true
+      window.removeEventListener("focus", checkSession)
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus)
+      clearInterval(intervalId)
+    }
+  }, [currentUser?.username, currentUser?.token, viewMode])
+
   const handleLogout = () => {
     authService.logout()
+    setSessionNotice("")
     setCurrentUser(null)
   }
 
+  const clearViewParams = () => {
+    const url = new URL(window.location.href)
+    url.searchParams.delete("view")
+    url.searchParams.delete("bmpId")
+    window.history.pushState({}, "", url.pathname)
+    setViewMode("map")
+  }
+
+  // Redirect to map if currentUser loses permission for the current viewMode
+  useEffect(() => {
+    if (!currentUser) return
+    if (viewMode === "admin" && currentUser.role !== "admin") {
+      clearViewParams()
+    } else if (
+      (viewMode === "inspection" || viewMode === "archive") &&
+      currentUser.role === "user"
+    ) {
+      clearViewParams()
+    }
+  }, [currentUser?.role, viewMode])
+
   // If not authenticated, render simplified username/password login page
   if (!currentUser) {
-    return <LoginPage onLoginSuccess={(user) => setCurrentUser(user)} />
+    return (
+      <LoginPage
+        sessionNotice={sessionNotice}
+        onLoginSuccess={(user) => {
+          setSessionNotice("")
+          setCurrentUser(user)
+        }}
+      />
+    )
+  }
+
+  // If admin control requested, render AdminControl (Admin role only)
+  if (viewMode === "admin" && currentUser?.role === "admin") {
+    return <AdminControl currentUser={currentUser} onBackToMap={clearViewParams} />
   }
 
   // If inspection view requested (e.g. redirected or new tab), render InspectionReport
-  if (viewMode === "inspection") {
-    return (
-      <InspectionReport
-        currentUser={currentUser}
-        onBackToMap={() => {
-          const url = new URL(window.location.href)
-          url.searchParams.delete("view")
-          url.searchParams.delete("bmpId")
-          window.history.pushState({}, "", url.pathname)
-          setViewMode("map")
-        }}
-      />
-    )
+  if (viewMode === "inspection" && currentUser?.role !== "user") {
+    return <InspectionReport currentUser={currentUser} onBackToMap={clearViewParams} />
   }
 
   // If reports archive view requested, render ReportsArchive
-  if (viewMode === "archive") {
-    return (
-      <ReportsArchive
-        currentUser={currentUser}
-        onBackToMap={() => {
-          const url = new URL(window.location.href)
-          url.searchParams.delete("view")
-          url.searchParams.delete("bmpId")
-          window.history.pushState({}, "", url.pathname)
-          setViewMode("map")
-        }}
-      />
-    )
+  if (viewMode === "archive" && currentUser?.role !== "user") {
+    return <ReportsArchive currentUser={currentUser} onBackToMap={clearViewParams} />
   }
 
   const handleViewReady = async (event) => {
@@ -107,9 +189,14 @@ export function App() {
       (layer) => layer.title === "BMP Database - Icons"
     )
 
-    // Create Popup Button: Conduct Inspection Report
+    // Create Popup Button: Conduct Inspection Report (re-evaluates live session role)
     const inspectionReportButtonContent = new CustomContent({
       creator: (event) => {
+        const liveUser = authService.getCurrentUser()
+        if (!liveUser || liveUser.role === "user") {
+          return document.createElement("span")
+        }
+
         const graphic = event.graphic || event
         const attributes = graphic.attributes || {}
 
@@ -122,6 +209,10 @@ export function App() {
         button.style.setProperty("--calcite-font-weight-normal", "bold")
 
         button.addEventListener("click", () => {
+          const currentSessionUser = authService.getCurrentUser()
+          if (!currentSessionUser || currentSessionUser.role === "user") {
+            return
+          }
           const bmpId = attributes.BMP_ID || attributes.Facility_N || "BMP"
           // Store both general active BMP and keyed BMP attributes so concurrent tabs never overwrite each other
           sessionStorage.setItem("active_inspection_bmp", JSON.stringify(attributes))
@@ -146,13 +237,16 @@ export function App() {
         content: layer.popupTemplate?.content || "{*}",
       })
 
-      if (Array.isArray(layer.popupTemplate.content)) {
-        layer.popupTemplate.content.push(inspectionReportButtonContent)
-      } else {
-        layer.popupTemplate.content = [
-          { type: "fields" },
-          inspectionReportButtonContent,
-        ]
+      // Completely omit "Conduct Inspection" button for normal users
+      if (currentUser?.role !== "user") {
+        if (Array.isArray(layer.popupTemplate.content)) {
+          layer.popupTemplate.content.push(inspectionReportButtonContent)
+        } else {
+          layer.popupTemplate.content = [
+            { type: "fields" },
+            inspectionReportButtonContent,
+          ]
+        }
       }
     }
 
@@ -176,23 +270,46 @@ export function App() {
           slot="logo"
         ></calcite-navigation-logo>
 
-        <calcite-action
-          slot="content-end"
-          icon="files"
-          text="View Past Reports"
-          text-enabled
-          onClick={() => {
-            const url = new URL(window.location.href)
-            url.searchParams.set("view", "archive")
-            window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
-            setViewMode("archive")
-          }}
-        ></calcite-action>
+        {/* Admin Control: ONLY visible to Admin users, positioned right next to View Past Reports */}
+        {currentUser?.role === "admin" && (
+          <calcite-action
+            slot="content-end"
+            icon="user-management"
+            text="Admin Control"
+            text-enabled
+            onClick={() => {
+              const url = new URL(window.location.href)
+              url.searchParams.set("view", "admin")
+              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+              setViewMode("admin")
+            }}
+          ></calcite-action>
+        )}
+
+        {/* View Past Reports: completely removed for normal users (only visible to Admin & Employee) */}
+        {currentUser?.role !== "user" && (
+          <calcite-action
+            slot="content-end"
+            icon="files"
+            text="View Past Reports"
+            text-enabled
+            onClick={() => {
+              const url = new URL(window.location.href)
+              url.searchParams.set("view", "archive")
+              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+              setViewMode("archive")
+            }}
+          ></calcite-action>
+        )}
 
         <calcite-action
           slot="content-end"
           icon="user"
-          text={currentUser?.displayName || currentUser?.username ? `User: ${currentUser.displayName || currentUser.username}` : "Account"}
+          text={
+            currentUser?.displayName || currentUser?.username
+              ? `${currentUser.displayName || currentUser.username} (${currentUser.role || "user"})`
+              : "Account"
+          }
           text-enabled
         ></calcite-action>
 

@@ -114,3 +114,48 @@ class WorkOrderOut(WorkOrderCreate):
     work_order_id: int
     created_at: datetime
     email_sent: bool
+
+
+# USERS & ROLE-BASED ACCESS CONTROL (RBAC)
+
+UserRole = Literal["admin", "employee", "user"]
+
+
+class UserLogin(BaseModel):
+    """Credentials required to authenticate."""
+    username: str = Field(..., min_length=1, max_length=50)
+    password: str = Field(..., min_length=1)
+    remember_me: bool = True
+
+
+class UserCreate(BaseModel):
+    """Payload to create a new user account (Admin only)."""
+    username: str = Field(..., min_length=1, max_length=50)
+    password: str = Field(..., min_length=4)
+    role: UserRole = "employee"
+    full_name: Optional[str] = Field(None, max_length=100)
+
+
+class UserUpdate(BaseModel):
+    """Payload to update an existing user (Admin only)."""
+    role: Optional[UserRole] = None
+    full_name: Optional[str] = Field(None, max_length=100)
+    password: Optional[str] = Field(None, min_length=4)
+
+
+class UserOut(BaseModel):
+    """Public user representation (password_hash is never exposed)."""
+    user_id: int
+    username: str
+    role: UserRole
+    full_name: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class LoginResponse(BaseModel):
+    """Successful authentication response."""
+    status: str = "ok"
+    user: UserOut
+    token: str
+
