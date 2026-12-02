@@ -3,6 +3,7 @@ import { getAllReports, getReportById, getApiBase } from "../inspection/reportSt
 import { authService } from "../auth/authService";
 import { generateInspectionPDF, formatDateToMMDDYYYY } from "../inspection/pdfGenerator";
 import { CHECKLIST_CATEGORIES } from "../inspection/checklistData";
+import { PdfCanvasViewer } from "./PdfCanvasViewer";
 import "./ReportsArchive.css";
 
 /**
@@ -48,6 +49,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
 
   // PDF Modal Viewer state
   const [activePdfUrl, setActivePdfUrl] = useState(null);
+  const [activePdfBlob, setActivePdfBlob] = useState(null);
   const [activeReport, setActiveReport] = useState(null);
   const [isGeneratingPdfModal, setIsGeneratingPdfModal] = useState(false);
 
@@ -284,6 +286,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
     try {
       const blob = await resolvePdfBlob(report);
       const url = URL.createObjectURL(blob);
+      setActivePdfBlob(blob);
       setActivePdfUrl(url);
     } catch (err) {
       console.error("Failed to render PDF preview:", err);
@@ -300,23 +303,61 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
       URL.revokeObjectURL(activePdfUrl);
     }
     setActivePdfUrl(null);
+    setActivePdfBlob(null);
     setActiveReport(null);
   };
 
-  // Download PDF
+  // Download PDF (uses attachment + application/octet-stream so iPadOS Safari saves to Files)
   const handleDownloadPdf = async (e, report) => {
     e.stopPropagation();
-    try {
-      const blob = await resolvePdfBlob(report);
-      const url = URL.createObjectURL(blob);
+    const safeBmp = (report.bmpId || "Report").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const fileName = `Inspection_${safeBmp}_${report.date || "Report"}.pdf`;
+
+    const triggerOctetBlobDownload = (blob) => {
+      const downloadBlob = new Blob([blob], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(downloadBlob);
       const a = document.createElement("a");
       a.href = url;
-      const safeBmp = (report.bmpId || "Report").replace(/[^a-zA-Z0-9_-]/g, "_");
-      a.download = `Inspection_${safeBmp}_${report.date || "Report"}.pdf`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+
+    try {
+      const backendId =
+        report.backendReportId ||
+        (report.id && String(report.id).startsWith("backend-")
+          ? String(report.id).replace("backend-", "")
+          : null);
+      const sessionUser = authService.getCurrentUser();
+
+      if (
+        backendId &&
+        report.hasPdf &&
+        sessionUser?.token &&
+        !sessionUser.token.startsWith("offline-")
+      ) {
+        const directDownloadUrl = `${getApiBase()}/api/v1/inspections/${encodeURIComponent(
+          backendId
+        )}/pdf?download=true&token=${encodeURIComponent(sessionUser.token)}`;
+        const a = document.createElement("a");
+        a.href = directDownloadUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        return;
+      }
+
+      if (activeReport?.id === report.id && activePdfBlob) {
+        triggerOctetBlobDownload(activePdfBlob);
+        return;
+      }
+
+      const blob = await resolvePdfBlob(report);
+      triggerOctetBlobDownload(blob);
     } catch (err) {
       console.error("Failed to download PDF:", err);
       alert("Could not download PDF. Please try again.");
@@ -658,7 +699,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
       {/* ======================================================== */}
       {/* INTERACTIVE PDF MODAL VIEWER                              */}
       {/* ======================================================== */}
-      {(activePdfUrl || isGeneratingPdfModal) && (
+      {(activePdfBlob || activePdfUrl || isGeneratingPdfModal) && (
         <div className="archive-modal-overlay" onClick={handleClosePdfPreview}>
           <div
             className="archive-modal-dialog"
@@ -680,6 +721,17 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
               </div>
 
               <div className="archive-modal-actions">
+                {activePdfUrl && (
+                  <button
+                    type="button"
+                    className="modal-action-btn modal-open-tab-btn"
+                    onClick={() => window.open(activePdfUrl, "_blank")}
+                    title="Open full-screen in new tab"
+                  >
+                    <span className="material-symbols-outlined">open_in_new</span>
+                    <span>Open</span>
+                  </button>
+                )}
                 {activeReport && (
                   <button
                     type="button"
@@ -707,6 +759,11 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
                   <span className="material-symbols-outlined spin-icon">progress_activity</span>
                   <p>Rendering inspection document...</p>
                 </div>
+              ) : activePdfBlob ? (
+                <PdfCanvasViewer
+                  pdfBlob={activePdfBlob}
+                  fallbackUrl={activePdfUrl}
+                />
               ) : activePdfUrl ? (
                 <iframe
                   src={activePdfUrl}

@@ -211,6 +211,8 @@
 .form-field {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .form-field label {
@@ -224,6 +226,8 @@
 
 .cblp-input {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 9px 12px;
   background-color: #0b0f19;
   border: 1px solid #334155;
@@ -232,6 +236,20 @@
   font-size: 13.5px;
   box-sizing: border-box;
   transition: all 0.15s ease;
+}
+
+/* Prevent iOS/iPadOS Safari <input type="date"> intrinsic width overflow */
+input[type="date"].cblp-input {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  min-height: 39px;
+  text-align: left;
+  color-scheme: dark;
+}
+
+input[type="date"].cblp-input::-webkit-date-and-time-value {
+  text-align: left;
 }
 
 .cblp-input:focus {
