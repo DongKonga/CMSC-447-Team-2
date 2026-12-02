@@ -277,22 +277,6 @@ export function App() {
           slot="logo"
         ></calcite-navigation-logo>
 
-        {/* Admin Control: ONLY visible to Admin users, positioned right next to View Past Reports */}
-        {currentUser?.role === "admin" && (
-          <calcite-action
-            slot="content-end"
-            icon="user-management"
-            text="Admin Control"
-            text-enabled
-            onClick={() => {
-              const url = new URL(window.location.href)
-              url.searchParams.set("view", "admin")
-              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
-              setViewMode("admin")
-            }}
-          ></calcite-action>
-        )}
-
         {/* View Past Reports: completely removed for normal users (only visible to Admin & Employee) */}
         {currentUser?.role !== "user" && (
           <calcite-action
@@ -321,6 +305,22 @@ export function App() {
           ></calcite-navigation-user>
 
           <calcite-dropdown-group selection-mode="none">
+
+            {/* Admin Control: ONLY visible to Admin users, positioned under user dropdown menu */}
+            {currentUser?.role === "admin" && (
+              <calcite-dropdown-item
+                icon-start="premium-content-user-credit"
+                onClick={() => {
+                  const url = new URL(window.location.href)
+                  url.searchParams.set("view", "admin")
+                  window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+                  setViewMode("admin")
+                }}
+              >
+                Admin Control
+              </calcite-dropdown-item>
+            )}
+
             <calcite-dropdown-item
               icon-start="sign-out"
               onClick={handleLogout}
