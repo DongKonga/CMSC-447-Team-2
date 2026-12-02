@@ -20,6 +20,16 @@ Our app has three parts, like a restaurant:
 
 **What the back end DOES do:** handle the two buttons in each facility's popup, which ArcGIS can't do for us.
 
+Autenticates usrs against PostgreSQL, enforce role based access control (Admin, Employee, Normal User), and manage server side sessions
+
+Manage user accounts from Admin Control panel (creating, updating roles/passwords/names, deleting users)
+
+Saves inspection reports and stores generated PDF binaries in PostgreSQL so that reports can be viewed/downloaded across devices. If an inspection results in failure, it emails workorder@umbc.edu
+
+Saves work orders and emails workorder@umbc.edu
+
+Every report and work order stores the facility's BMP ID from ArcGIS, so that we know which facility it belongs to.
+
 | Button on the map | What the back end does |
 |---|---|
 | Conduct Inspection Report | Saves the report. If the result is **Fail**, emails workorder@umbc.edu |
@@ -34,6 +44,7 @@ Every report and work order stores the facility's **BMP ID** from ArcGIS, so we 
 backend/
   app/
     main.py           The API routes. Start reading here.
+    auth.py           Password hashing verification
     schemas.py        The rules for what valid data looks like.
     emailer.py        Builds and sends the notification emails.
     db.py             How the API connects to the database.
@@ -48,7 +59,7 @@ backend/
   .gitignore          Files Git should not upload.
 ```
 
-Every file has comments explaining what each part does. A good reading order is `main.py`, `schemas.py`, `emailer.py`, `db.py`, `init.sql`, `docker-compose.yml`, `Dockerfile`, then `test_api.py`.
+Every file has comments explaining what each part does. A good reading order is `main.py`, `auth.py` `schemas.py`, `emailer.py`, `db.py`, `init.sql`, `docker-compose.yml`, `Dockerfile`, then `test_api.py`.
 
 ---
 
@@ -79,20 +90,43 @@ Every file has comments explaining what each part does. A good reading order is 
 
 ## The routes
 
-| Method and address | What it does |
-|---|---|
-| `GET /api/v1/health` | Checks the API and database are working |
-| `POST /api/v1/inspections` | Submit a new inspection report |
-| `GET /api/v1/inspections` | List all reports, newest first |
-| `GET /api/v1/inspections?bmp_id=BMP-101` | List reports for one facility |
-| `GET /api/v1/inspections/5` | Get report number 5 |
-| `POST /api/v1/work-orders` | Create a new work order |
-| `GET /api/v1/work-orders` | List all work orders |
-| `GET /api/v1/work-orders?bmp_id=BMP-101` | List work orders for one facility |
-| `GET /api/v1/work-orders/5` | Get work order number 5 |
+| Method and address | Access | What it does |
+|---|---|---|
+| `GET /api/v1/health` | Public | Checks the API and database are working |
+| `POST /api/v1/auth/login` | Public | Authenticates username & password; returns user info, role, and Bearer `token` (`401` if invalid) |
+| `GET /api/v1/auth/me` | Authenticated | Validates Bearer token against PostgreSQL and returns live user info & role (`401` if deleted/expired) |
+| `POST /api/v1/auth/logout` | Authenticated | Deletes the caller's active session token from `user_sessions` |
+| `GET /api/v1/users` | `admin` only | Lists all user accounts ordered by `user_id` |
+| `POST /api/v1/users` | `admin` only | Creates a new user (`admin`, `employee`, or `user`); rejects duplicates (`400`) |
+| `PUT /api/v1/users/{user_id}` | `admin` only | Updates `role`, `full_name`, and/or resets `password` (protects `UMBCAdmin` from demotion) |
+| `DELETE /api/v1/users/{user_id}` | `admin` only | Deletes a user and cascades session revocation (protects `UMBCAdmin` from deletion) |
+| `POST /api/v1/inspections` | `admin` / `employee` | Submit a new inspection report (emails `workorder@umbc.edu` on `Fail`) |
+| `GET /api/v1/inspections` | `admin` / `employee` | List all reports, newest first (includes `has_pdf` flag) |
+| `GET /api/v1/inspections?bmp_id=BMP-101` | `admin` / `employee` | List reports for one facility |
+| `GET /api/v1/inspections/{report_id}` | `admin` / `employee` | Get one report by ID (includes `has_pdf` flag) |
+| `POST /api/v1/inspections/{report_id}/pdf` | `admin` / `employee` | Upload/attach a PDF binary (`application/pdf` body or multipart `file`, optional `?filename=...`) |
+| `GET /api/v1/inspections/{report_id}/pdf` | `admin` / `employee` | Stream stored PDF inline (add `?download=true` to force download) |
+| `POST /api/v1/work-orders` | `admin` / `employee` | Create a new work order |
+| `GET /api/v1/work-orders` | `admin` / `employee` | List all work orders |
+| `GET /api/v1/work-orders?bmp_id=BMP-101` | `admin` / `employee` | List work orders for one facility |
+| `GET /api/v1/work-orders/{work_order_id}` | `admin` / `employee` | Get one work order by ID |
 
-**GET** means "give me data." **POST** means "here's new data to save."
+**GET** means "give me data." **POST** means "here's new data to save." **DELETE** means "remove this data"
 
+
+## Login, roles, and sessions
+
+User credentials are stored in the PostgreSQL users table using salted PBKDF2-HMAC-SHA256 hashes (auth.py).
+
+Roles:
+admin: Manage user accounts, conduct inspections, upload/view PDFs, create work orders, view map.
+employee: Conduct inspections, upload/view PDFs, create work orders, view map (no user management).
+user: Read-only map viewer (cannot access inspections, report PDFs, work orders, or Admin Control).
+Pre-seeded accounts:
+UMBCAdmin / Admin123! (admin) — always ensured on startup and cannot be deleted or demoted.
+Sessions (user_sessions):
+Logging in returns an opaque Bearer token stored in user_sessions (14 days with remember_me: true, 8 hours otherwise).
+Protected routes require Authorization: Bearer <token> and check user_sessions JOIN users on every request. Because user_sessions uses ON DELETE CASCADE, deleted accounts are immediately rejected with 401 Unauthorized across all open tabs/devices, and role changes take effect live (403 Forbidden if downgraded).
 ---
 
 ## Running the tests
@@ -103,7 +137,7 @@ With the back end running, open a **second** PowerShell window in the `backend` 
 docker compose exec api pytest -v
 ```
 
-You should see `12 passed`. The tests check things like: a failed inspection sends an email, a passing one doesn't, bad data gets rejected, and asking for a report that doesn't exist gives a "not found" error.
+You should see `23 passed`. The tests check things like: a failed inspection sends an email, a passing one doesn't, bad data gets rejected, and asking for a report that doesn't exist gives a "not found" error, inspection validation/emails, work orders, cross-device PDF upload/download, login/401 rejection, user CRUD lifecycle, UMBCAdmin deletion/demotion safeguards, deleted-session revocation (401), live role demotion (403), and non-recreation of deleted sample accounts.
 
 ---
 
@@ -135,7 +169,7 @@ When we get the mail server details, fill in `SMTP_HOST` (and a login if needed)
 
 **Validation:** Checking data before saving it. `schemas.py` lists the rules, and FastAPI checks every request automatically. Bad data gets a `422` error and never reaches the database.
 
-**Status codes:** Numbers that say how a request went. `200` = OK, `201` = created, `404` = not found, `422` = your data broke a rule.
+**Status codes:** Numbers that say how a request went. `200` = OK, `201` = created, `404` = not found, `422` = your data broke a rule, `401` = unauthorized(bad login or expired/deleted session), `403` = forbidden (role doesnt have permission), `404` = not found, `422` = your data broke a rule
 
 **Docker container:** A small sealed computer with exactly what the app needs. Everyone on the team gets the same setup with one command.
 
