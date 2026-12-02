@@ -201,7 +201,4 @@ const savedReport = await response.json()
 
 ## Still to decide with the team
 
-- **Login:** the back end doesn't check who is logged in yet. The front end login is currently a placeholder, so once the proprietary login system is implemented,
-the backend can check account permissions before submitting reports.
-- **Past inspection forms:** the stakeholder said old forms just need to be findable in a Box folder. This back end stores new reports. We may also want to export them to that Box folder later.
 - **Mail server:** need UMBC's SMTP details to send real emails.
