@@ -201,6 +201,10 @@ export function App() {
             slot="trigger"
             full-name={currentUser?.displayName ? currentUser.displayName : ""}
             username={currentUser?.username ? "@" + currentUser.username : ""}
+            // TODO: Change this to reflect permissions color scheme
+            style={{
+              "--calcite-avatar-background-color": "#0374b0"
+            }}
           ></calcite-navigation-user>
 
           <calcite-dropdown-group selection-mode="none">
