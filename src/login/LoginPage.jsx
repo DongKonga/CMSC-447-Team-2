@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { authService } from "./auth/authService";
+import React, { useState } from "react";
+import { authService } from "../auth/authService";
 import "./Login.css";
 
 export function LoginPage({ onLoginSuccess, sessionNotice = "" }) {

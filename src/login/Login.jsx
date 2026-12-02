@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { authService } from "./auth/authService";
+import { authService } from "../auth/authService";
 import "./Login.css";
 
 export function Login({ onLoginSuccess }) {
