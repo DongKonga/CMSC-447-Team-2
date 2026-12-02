@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import { authService } from "./auth/authService";
+import { authService } from "../auth/authService";
 import "./Login.css";
 
-export function Login({ onLoginSuccess }) {
+export function LoginPage({ onLoginSuccess }) {
   const [username, setUsername] = useState(
     authService.getSavedWorkstationUsername() || ""
   );
@@ -157,5 +157,5 @@ export function Login({ onLoginSuccess }) {
   );
 }
 
-export { Login as LoginPage };
-export default Login;
+export { LoginPage as Login };
+export default LoginPage;
