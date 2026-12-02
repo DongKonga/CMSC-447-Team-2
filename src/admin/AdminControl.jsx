@@ -1,8 +1,30 @@
 import React, { useState, useEffect } from "react";
-import { getApiBase } from "../auth/authService";
+import { authService, getApiBase } from "../auth/authService";
 import "./AdminControl.css";
 
 const OFFLINE_USERS_KEY = "umbc_offline_custom_users";
+const OFFLINE_DELETED_DEFAULTS_KEY = "umbc_offline_deleted_defaults";
+
+function getOfflineDeletedDefaults() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_DELETED_DEFAULTS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function addOfflineDeletedDefault(username) {
+  try {
+    const current = getOfflineDeletedDefaults();
+    const lower = username.toLowerCase();
+    if (!current.includes(lower)) {
+      localStorage.setItem(OFFLINE_DELETED_DEFAULTS_KEY, JSON.stringify([...current, lower]));
+    }
+  } catch (e) {
+    console.warn("Could not persist offline deleted default", e);
+  }
+}
 
 function getOfflineUsers() {
   try {
@@ -19,6 +41,13 @@ function saveOfflineUsers(list) {
   } catch (e) {
     console.warn("Could not persist offline users", e);
   }
+}
+
+function createHttpError(message, status) {
+  const err = new Error(message);
+  err.isHttpError = true;
+  err.status = status;
+  return err;
 }
 
 const DEFAULT_USERS = [
@@ -94,21 +123,30 @@ export function AdminControl({ currentUser, onBackToMap }) {
     setErrorMsg("");
     try {
       const apiBase = getApiBase();
-      const res = await fetch(`${apiBase}/api/v1/users`);
+      const res = await fetch(`${apiBase}/api/v1/users`, {
+        headers: { ...authService.getAuthHeaders() },
+      });
+      if (authService.handleUnauthorizedResponse(res)) {
+        return;
+      }
       if (!res.ok) {
-        throw new Error(`Server returned HTTP ${res.status}`);
+        const errorData = await res.json().catch(() => ({}));
+        throw createHttpError(errorData.detail || `Server returned HTTP ${res.status}`, res.status);
       }
       const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        setUsers(data);
-      } else {
-        const offlineCustom = getOfflineUsers();
-        setUsers([...DEFAULT_USERS, ...offlineCustom]);
-      }
+      setUsers(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.warn("Could not fetch users from backend, loading fallback:", err);
+      if (err.isHttpError) {
+        setErrorMsg(err.message);
+        return;
+      }
+      console.warn("Could not fetch users from backend, loading offline fallback:", err);
+      const deletedDefaults = getOfflineDeletedDefaults();
+      const activeDefaults = DEFAULT_USERS.filter(
+        (u) => !deletedDefaults.includes(u.username.toLowerCase())
+      );
       const offlineCustom = getOfflineUsers();
-      setUsers([...DEFAULT_USERS, ...offlineCustom]);
+      setUsers([...activeDefaults, ...offlineCustom]);
     } finally {
       setIsLoading(false);
     }
@@ -172,7 +210,10 @@ export function AdminControl({ currentUser, onBackToMap }) {
       const apiBase = getApiBase();
       const res = await fetch(`${apiBase}/api/v1/users`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authService.getAuthHeaders(),
+        },
         body: JSON.stringify({
           username: cleanUsername,
           password: createForm.password,
@@ -181,9 +222,17 @@ export function AdminControl({ currentUser, onBackToMap }) {
         }),
       });
 
+      if (authService.handleUnauthorizedResponse(res)) {
+        setShowCreateModal(false);
+        return;
+      }
+
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || `Failed to create user (HTTP ${res.status})`);
+        throw createHttpError(
+          errorData.detail || `Failed to create user (HTTP ${res.status})`,
+          res.status
+        );
       }
 
       const createdUser = await res.json();
@@ -191,8 +240,8 @@ export function AdminControl({ currentUser, onBackToMap }) {
       showNotification(`Account "${createdUser.username}" successfully created as ${createdUser.role}.`);
       await fetchUsers();
     } catch (err) {
-      // If server specifically returned an application error message (e.g. duplicate username)
-      if (err.message && !err.message.includes("fetch") && !err.message.includes("Network") && !err.message.includes("Load failed") && !err.message.includes("Failed to create")) {
+      // Never fall back to offline storage on server HTTP errors (e.g. 400 duplicate, 401/403 denied)
+      if (err.isHttpError) {
         setCreateError(err.message);
         setIsSubmittingCreate(false);
         return;
@@ -267,13 +316,21 @@ export function AdminControl({ currentUser, onBackToMap }) {
 
       const res = await fetch(`${apiBase}/api/v1/users/${editingUser.user_id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authService.getAuthHeaders(),
+        },
         body: JSON.stringify(updatePayload),
       });
 
+      if (authService.handleUnauthorizedResponse(res)) {
+        setEditingUser(null);
+        return;
+      }
+
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || `Failed to update user (HTTP ${res.status})`);
+        throw createHttpError(errorData.detail || `Failed to update user (HTTP ${res.status})`, res.status);
       }
 
       const updated = await res.json();
@@ -281,6 +338,11 @@ export function AdminControl({ currentUser, onBackToMap }) {
       showNotification(`Account "${updated.username}" updated successfully.`);
       await fetchUsers();
     } catch (err) {
+      if (err.isHttpError) {
+        setEditError(err.message);
+        setIsSubmittingEdit(false);
+        return;
+      }
       // Offline fallback
       const offlineCustom = getOfflineUsers();
       saveOfflineUsers(
@@ -325,11 +387,17 @@ export function AdminControl({ currentUser, onBackToMap }) {
       const apiBase = getApiBase();
       const res = await fetch(`${apiBase}/api/v1/users/${userToDelete.user_id}`, {
         method: "DELETE",
+        headers: { ...authService.getAuthHeaders() },
       });
+
+      if (authService.handleUnauthorizedResponse(res)) {
+        setUserToDelete(null);
+        return;
+      }
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || `Failed to delete user (HTTP ${res.status})`);
+        throw createHttpError(errorData.detail || `Failed to delete user (HTTP ${res.status})`, res.status);
       }
 
       const deletedUsername = userToDelete.username;
@@ -337,7 +405,17 @@ export function AdminControl({ currentUser, onBackToMap }) {
       showNotification(`User account "${deletedUsername}" has been deleted.`);
       await fetchUsers();
     } catch (err) {
+      if (err.isHttpError) {
+        alert(err.message);
+        setUserToDelete(null);
+        setIsDeleting(false);
+        return;
+      }
       // Offline fallback
+      const lower = userToDelete.username.toLowerCase();
+      if (lower === "retro" || lower === "student_guest") {
+        addOfflineDeletedDefault(lower);
+      }
       const offlineCustom = getOfflineUsers();
       saveOfflineUsers(offlineCustom.filter((u) => u.user_id !== userToDelete.user_id));
       setUsers((prev) => prev.filter((u) => u.user_id !== userToDelete.user_id));

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { getAllReports, getReportById, getApiBase } from "../inspection/reportStorage";
+import { authService } from "../auth/authService";
 import { generateInspectionPDF, formatDateToMMDDYYYY } from "../inspection/pdfGenerator";
 import { CHECKLIST_CATEGORIES } from "../inspection/checklistData";
 import "./ReportsArchive.css";
@@ -231,7 +232,12 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
     const pdfFetchUrl = report.pdfUrl || (backendId ? `${getApiBase()}/api/v1/inspections/${backendId}/pdf` : null);
     if (pdfFetchUrl) {
       try {
-        const res = await fetch(pdfFetchUrl);
+        const res = await fetch(pdfFetchUrl, {
+          headers: { ...authService.getAuthHeaders() },
+        });
+        if (authService.handleUnauthorizedResponse(res)) {
+          throw new Error("Session expired.");
+        }
         if (res.ok) {
           return await res.blob();
         }

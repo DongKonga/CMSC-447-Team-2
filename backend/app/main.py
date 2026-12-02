@@ -26,13 +26,14 @@ GET vs POST:
 """
 
 import os
+import secrets
 
 
 from typing import Optional
 
 # FastAPI is the main framework.
 # HTTPException lets us send back errors like "404 Not Found" properly.
-from fastapi import FastAPI, HTTPException, Request, Response, UploadFile, File
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 
 # CORS middleware
 from fastapi.middleware.cors import CORSMiddleware
@@ -119,7 +120,22 @@ def ensure_tables():
                     ON users (username);
             """)
 
-            # Seed pre-existing admin "UMBCAdmin" with password "Admin123!" if not already present
+            # User sessions table (ON DELETE CASCADE immediately revokes deleted users)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    session_token VARCHAR(128) PRIMARY KEY,
+                    user_id       INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                    created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    expires_at    TIMESTAMPTZ NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS user_sessions_user_idx
+                    ON user_sessions (user_id);
+            """)
+
+            user_count_row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            is_fresh_db = (user_count_row["cnt"] if user_count_row else 0) == 0
+
+            # Always ensure pre-existing root admin "UMBCAdmin" exists (cannot be deleted)
             existing_admin = conn.execute(
                 "SELECT user_id FROM users WHERE LOWER(username) = LOWER(%s)",
                 ("UMBCAdmin",),
@@ -135,39 +151,97 @@ def ensure_tables():
                     ("UMBCAdmin", admin_hash),
                 )
 
-            # Seed pre-existing employee "retro" with password "Employee123!" if not already present
-            existing_retro = conn.execute(
-                "SELECT user_id FROM users WHERE LOWER(username) = LOWER(%s)",
-                ("retro",),
-            ).fetchone()
-
-            if not existing_retro:
+            # Only seed optional sample accounts on initial empty database setup.
+            # Once initialized, deleting these accounts stays permanent.
+            if is_fresh_db:
                 retro_hash = hash_password("Employee123!")
                 conn.execute(
                     """
                     INSERT INTO users (username, password_hash, role, full_name)
                     VALUES (%s, %s, 'employee', 'Retro Staff Inspector')
+                    ON CONFLICT (username) DO NOTHING
                     """,
                     ("retro", retro_hash),
                 )
 
-            # Seed pre-existing normal user "student_guest" with password "User123!" if not already present
-            existing_guest = conn.execute(
-                "SELECT user_id FROM users WHERE LOWER(username) = LOWER(%s)",
-                ("student_guest",),
-            ).fetchone()
-
-            if not existing_guest:
                 guest_hash = hash_password("User123!")
                 conn.execute(
                     """
                     INSERT INTO users (username, password_hash, role, full_name)
                     VALUES (%s, %s, 'user', 'Standard Campus Visitor')
+                    ON CONFLICT (username) DO NOTHING
                     """,
                     ("student_guest", guest_hash),
                 )
     except Exception:
         pass
+
+
+def extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
+    """Extract token from an 'Authorization: Bearer <token>' header."""
+    if not authorization:
+        return None
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        token = parts[1].strip()
+        return token or None
+    return None
+
+
+def get_current_session_user(authorization: Optional[str] = Header(None)):
+    """
+    Validate the caller's Bearer session token against PostgreSQL.
+    Because user_sessions references users(user_id) ON DELETE CASCADE,
+    deleted users are immediately rejected with 401 Unauthorized, and
+    demoted users immediately receive their updated role.
+    """
+    ensure_tables()
+    token = extract_bearer_token(authorization)
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Please log in.",
+        )
+
+    with get_connection() as conn:
+        user_row = conn.execute(
+            """
+            SELECT u.user_id, u.username, u.role, u.full_name, u.created_at, u.updated_at
+            FROM user_sessions s
+            JOIN users u ON s.user_id = u.user_id
+            WHERE s.session_token = %s
+              AND s.expires_at > CURRENT_TIMESTAMP
+            """,
+            (token,),
+        ).fetchone()
+
+    if not user_row:
+        raise HTTPException(
+            status_code=401,
+            detail="Session expired or account no longer exists. Please log in again.",
+        )
+
+    return user_row
+
+
+def require_staff(current_user: dict = Depends(get_current_session_user)):
+    """Restrict access to active Admin or Employee accounts."""
+    if current_user["role"] not in ("admin", "employee"):
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Staff (Employee or Admin) privileges required.",
+        )
+    return current_user
+
+
+def require_admin(current_user: dict = Depends(get_current_session_user)):
+    """Restrict access to active Admin accounts."""
+    if current_user["role"] != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Administrator privileges required.",
+        )
+    return current_user
 
 
 @app.get("/api/v1/health")
@@ -196,7 +270,10 @@ def health_check():
 # "status_code=201" means "Created", the standard answer when a POST
 # successfully makes something new.
 @app.post("/api/v1/inspections", response_model=InspectionOut, status_code=201)
-def create_inspection(report: InspectionCreate):
+def create_inspection(
+    report: InspectionCreate,
+    _staff: dict = Depends(require_staff),
+):
     """
     Save a new inspection report. If the result is "Fail", also email
     the work order mailbox.
@@ -248,7 +325,10 @@ def create_inspection(report: InspectionCreate):
 
 
 @app.get("/api/v1/inspections", response_model=list[InspectionOut])
-def list_inspections(bmp_id: Optional[str] = None):
+def list_inspections(
+    bmp_id: Optional[str] = None,
+    _staff: dict = Depends(require_staff),
+):
     """
     List inspection reports, newest first. Includes has_pdf indicator.
 
@@ -290,7 +370,10 @@ def list_inspections(bmp_id: Optional[str] = None):
 # /api/v1/inspections/5 runs this function with report_id = 5.
 # Writing "report_id: int" makes FastAPI reject things like /inspections/abc.
 @app.get("/api/v1/inspections/{report_id}", response_model=InspectionOut)
-def get_inspection(report_id: int):
+def get_inspection(
+    report_id: int,
+    _staff: dict = Depends(require_staff),
+):
     """Get one inspection report by its ID, including has_pdf."""
     ensure_tables()
     with get_connection() as conn:
@@ -317,6 +400,7 @@ async def upload_inspection_pdf(
     request: Request,
     filename: Optional[str] = None,
     file: Optional[UploadFile] = File(None),
+    _staff: dict = Depends(require_staff),
 ):
     """
     Upload and attach a generated PDF report to an inspection record.
@@ -375,7 +459,11 @@ async def upload_inspection_pdf(
 
 
 @app.get("/api/v1/inspections/{report_id}/pdf")
-def get_inspection_pdf(report_id: int, download: bool = False):
+def get_inspection_pdf(
+    report_id: int,
+    download: bool = False,
+    _staff: dict = Depends(require_staff),
+):
     """
     Download or stream the inspection report PDF.
     - If download=False (default): Content-Disposition is inline (renders natively in browser / iPad / iframe).
@@ -409,7 +497,10 @@ def get_inspection_pdf(report_id: int, download: bool = False):
 
 
 @app.post("/api/v1/work-orders", response_model=WorkOrderOut, status_code=201)
-def create_work_order(order: WorkOrderCreate):
+def create_work_order(
+    order: WorkOrderCreate,
+    _staff: dict = Depends(require_staff),
+):
     """Save a new work order and email the work order mailbox about it."""
     insert_query = """
         INSERT INTO work_orders (bmp_id, requested_by, description, priority)
@@ -434,7 +525,10 @@ def create_work_order(order: WorkOrderCreate):
 
 
 @app.get("/api/v1/work-orders", response_model=list[WorkOrderOut])
-def list_work_orders(bmp_id: Optional[str] = None):
+def list_work_orders(
+    bmp_id: Optional[str] = None,
+    _staff: dict = Depends(require_staff),
+):
     """List work orders, newest first. Add ?bmp_id=... to filter."""
     with get_connection() as conn:
         if bmp_id is None:
@@ -451,7 +545,10 @@ def list_work_orders(bmp_id: Optional[str] = None):
 
 
 @app.get("/api/v1/work-orders/{work_order_id}", response_model=WorkOrderOut)
-def get_work_order(work_order_id: int):
+def get_work_order(
+    work_order_id: int,
+    _staff: dict = Depends(require_staff),
+):
     """Get one work order by its ID."""
     with get_connection() as conn:
         row = conn.execute(
@@ -475,8 +572,8 @@ def get_work_order(work_order_id: int):
 @app.post("/api/v1/auth/login", response_model=LoginResponse)
 def login_user(creds: UserLogin):
     """
-    Authenticate user credentials against PostgreSQL.
-    Returns the user object including their role (admin, employee, user).
+    Authenticate user credentials against PostgreSQL and issue a server-side session token.
+    Returns the user object (including role) and opaque bearer token.
     Rejects invalid credentials with 401 Unauthorized.
     """
     ensure_tables()
@@ -486,21 +583,59 @@ def login_user(creds: UserLogin):
             (creds.username.strip(),),
         ).fetchone()
 
-    if not user_row or not verify_password(creds.password, user_row["password_hash"]):
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid username or password.",
+        if not user_row or not verify_password(creds.password, user_row["password_hash"]):
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid username or password.",
+            )
+
+        # Clean up expired sessions and create a new persistent session token
+        conn.execute("DELETE FROM user_sessions WHERE expires_at <= CURRENT_TIMESTAMP")
+        session_token = secrets.token_urlsafe(32)
+        ttl_hours = 24 * 14 if creds.remember_me else 8
+        conn.execute(
+            """
+            INSERT INTO user_sessions (session_token, user_id, expires_at)
+            VALUES (%s, %s, CURRENT_TIMESTAMP + make_interval(hours => %s))
+            """,
+            (session_token, user_row["user_id"], ttl_hours),
         )
 
     return {
         "status": "ok",
         "user": user_row,
+        "token": session_token,
     }
 
 
+@app.get("/api/v1/auth/me", response_model=LoginResponse)
+def verify_current_session(
+    authorization: Optional[str] = Header(None),
+    current_user: dict = Depends(get_current_session_user),
+):
+    """Verify active session and return the user's live DB record & role."""
+    token = extract_bearer_token(authorization) or ""
+    return {
+        "status": "ok",
+        "user": current_user,
+        "token": token,
+    }
+
+
+@app.post("/api/v1/auth/logout")
+def logout_user(authorization: Optional[str] = Header(None)):
+    """Invalidate the caller's active session token in PostgreSQL."""
+    ensure_tables()
+    token = extract_bearer_token(authorization)
+    if token:
+        with get_connection() as conn:
+            conn.execute("DELETE FROM user_sessions WHERE session_token = %s", (token,))
+    return {"status": "logged_out"}
+
+
 @app.get("/api/v1/users", response_model=list[UserOut])
-def list_users():
-    """List all user accounts in the system, ordered by user_id."""
+def list_users(_admin: dict = Depends(require_admin)):
+    """List all user accounts in the system, ordered by user_id (Admin only)."""
     ensure_tables()
     with get_connection() as conn:
         rows = conn.execute("SELECT * FROM users ORDER BY user_id ASC").fetchall()
@@ -508,10 +643,13 @@ def list_users():
 
 
 @app.post("/api/v1/users", response_model=UserOut, status_code=201)
-def create_user(user_in: UserCreate):
+def create_user(
+    user_in: UserCreate,
+    _admin: dict = Depends(require_admin),
+):
     """
     Create a new user account with role assignment (admin, employee, user).
-    Rejects duplicate usernames.
+    Rejects duplicate usernames. Admin only.
     """
     ensure_tables()
     clean_username = user_in.username.strip()
@@ -542,9 +680,13 @@ def create_user(user_in: UserCreate):
 
 
 @app.put("/api/v1/users/{user_id}", response_model=UserOut)
-def update_user(user_id: int, updates: UserUpdate):
+def update_user(
+    user_id: int,
+    updates: UserUpdate,
+    current_admin: dict = Depends(require_admin),
+):
     """
-    Update an existing user's role, display name, or password.
+    Update an existing user's role, display name, or password (Admin only).
     Safeguards: The primary UMBCAdmin account cannot be demoted from admin.
     """
     ensure_tables()
@@ -581,13 +723,21 @@ def update_user(user_id: int, updates: UserUpdate):
             (new_role, new_name, new_hash, user_id),
         ).fetchone()
 
+        # If another user's password was reset, revoke their existing sessions
+        if updates.password and user_id != current_admin["user_id"]:
+            conn.execute("DELETE FROM user_sessions WHERE user_id = %s", (user_id,))
+
     return updated
 
 
 @app.delete("/api/v1/users/{user_id}")
-def delete_user(user_id: int):
+def delete_user(
+    user_id: int,
+    _admin: dict = Depends(require_admin),
+):
     """
-    Delete a user account.
+    Delete a user account (Admin only).
+    Deleting a user automatically cascades and revokes all of their active sessions.
     Safeguards: The primary UMBCAdmin account cannot be deleted.
     """
     ensure_tables()

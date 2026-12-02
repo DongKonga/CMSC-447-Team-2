@@ -135,3 +135,21 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS users_username_idx
     ON users (username);
 
+
+-- ------------------------------------------------------------
+-- TABLE 5: user_sessions
+-- Server-side session tokens bound to PostgreSQL user records.
+-- ON DELETE CASCADE ensures deleted users are immediately logged out
+-- across all active tabs, devices, and API calls.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_sessions (
+    session_token VARCHAR(128) PRIMARY KEY,
+    user_id       INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at    TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS user_sessions_user_idx
+    ON user_sessions (user_id);
+
+

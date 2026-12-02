@@ -125,6 +125,7 @@ class UserLogin(BaseModel):
     """Credentials required to authenticate."""
     username: str = Field(..., min_length=1, max_length=50)
     password: str = Field(..., min_length=1)
+    remember_me: bool = True
 
 
 class UserCreate(BaseModel):
@@ -156,4 +157,5 @@ class LoginResponse(BaseModel):
     """Successful authentication response."""
     status: str = "ok"
     user: UserOut
+    token: str
 
