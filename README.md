@@ -35,6 +35,9 @@ See the [Get started with npm guide](https://developers.arcgis.com/javascript/la
 
 ## INSTRUCTIONS
 
-Run `npm run dev` to run project.
-Run with `-- --host` to expose and host over the network.
+Start up Docker Desktop.
+In a cmd terminal, run `docker compose up --build` to start up the backend.
+    (Optional) Refer to `backend/README.md` for further backend commands.
+In a separate cmd terminal, run `npm run dev` to run project.
+    (Optional) Run with `-- --host` to expose and host over the network.
 ## TODO: Add more instructions if needed as project expands
