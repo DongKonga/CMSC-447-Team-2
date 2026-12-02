@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from "react"
 import "@arcgis/map-components/components/arcgis-expand"
 import "@arcgis/map-components/components/arcgis-legend"
 import "@arcgis/map-components/components/arcgis-map"
+import "@arcgis/map-components/components/arcgis-popup"
 import "@arcgis/map-components/components/arcgis-search"
 import "@arcgis/map-components/components/arcgis-zoom"
 import "@arcgis/charts-components/components/arcgis-chart"
@@ -22,7 +23,7 @@ import SimpleLineSymbol from "@arcgis/core/symbols/SimpleLineSymbol.js"
 
 // Auth and Login components (Simple username/password login)
 import { authService } from "./auth/authService"
-import { LoginPage } from "./LoginPage"
+import { LoginPage } from "./login/LoginPage"
 
 // Inspection Report Component
 import { InspectionReport } from "./inspection/InspectionReport"
@@ -205,8 +206,10 @@ export function App() {
         button.width = "full"
         button.scale = "l"
         button.appearance = "solid"
+        button.round = "true"
         button.style.marginTop = "12px"
         button.style.setProperty("--calcite-font-weight-normal", "bold")
+        button.style.setProperty("--calcite-button-corner-radius", "7px")
 
         button.addEventListener("click", () => {
           const currentSessionUser = authService.getCurrentUser()
@@ -329,6 +332,7 @@ export function App() {
         popup-component-enabled
         onarcgisViewReadyChange={handleViewReady}
       >
+        <arcgis-popup slot="popup" hide-feature-navigation></arcgis-popup>
         <arcgis-zoom slot="bottom-right" />
         <arcgis-search slot="top-left" />
         <arcgis-expand slot="top-right">
