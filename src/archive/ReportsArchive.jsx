@@ -307,20 +307,57 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
     setActiveReport(null);
   };
 
-  // Download PDF
+  // Download PDF (uses attachment + application/octet-stream so iPadOS Safari saves to Files)
   const handleDownloadPdf = async (e, report) => {
     e.stopPropagation();
-    try {
-      const blob = await resolvePdfBlob(report);
-      const url = URL.createObjectURL(blob);
+    const safeBmp = (report.bmpId || "Report").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const fileName = `Inspection_${safeBmp}_${report.date || "Report"}.pdf`;
+
+    const triggerOctetBlobDownload = (blob) => {
+      const downloadBlob = new Blob([blob], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(downloadBlob);
       const a = document.createElement("a");
       a.href = url;
-      const safeBmp = (report.bmpId || "Report").replace(/[^a-zA-Z0-9_-]/g, "_");
-      a.download = `Inspection_${safeBmp}_${report.date || "Report"}.pdf`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+
+    try {
+      const backendId =
+        report.backendReportId ||
+        (report.id && String(report.id).startsWith("backend-")
+          ? String(report.id).replace("backend-", "")
+          : null);
+      const sessionUser = authService.getCurrentUser();
+
+      if (
+        backendId &&
+        report.hasPdf &&
+        sessionUser?.token &&
+        !sessionUser.token.startsWith("offline-")
+      ) {
+        const directDownloadUrl = `${getApiBase()}/api/v1/inspections/${encodeURIComponent(
+          backendId
+        )}/pdf?download=true&token=${encodeURIComponent(sessionUser.token)}`;
+        const a = document.createElement("a");
+        a.href = directDownloadUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        return;
+      }
+
+      if (activeReport?.id === report.id && activePdfBlob) {
+        triggerOctetBlobDownload(activePdfBlob);
+        return;
+      }
+
+      const blob = await resolvePdfBlob(report);
+      triggerOctetBlobDownload(blob);
     } catch (err) {
       console.error("Failed to download PDF:", err);
       alert("Could not download PDF. Please try again.");

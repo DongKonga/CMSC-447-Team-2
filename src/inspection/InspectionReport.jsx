@@ -244,16 +244,17 @@ export function InspectionReport({ bmpAttributes, onBackToMap, currentUser }) {
       });
 
       const blob = new Blob([pdfBytes], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
+      const downloadBlob = new Blob([pdfBytes], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(downloadBlob);
 
-      // Trigger direct download
+      // Trigger direct download (application/octet-stream prevents iPad Safari from opening inline preview)
       const a = document.createElement("a");
       a.href = url;
       a.download = `Inspection_${bmpData.BMP_ID || "Report"}_${formData.date}.pdf`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
 
       // Automatically archive exported report & PDF
       const reportPayload = {
