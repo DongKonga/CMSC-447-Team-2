@@ -277,22 +277,6 @@ export function App() {
           slot="logo"
         ></calcite-navigation-logo>
 
-        {/* View Past Reports: completely removed for normal users (only visible to Admin & Employee) */}
-        {currentUser?.role !== "user" && (
-          <calcite-action
-            slot="content-end"
-            icon="files"
-            text="View Past Reports"
-            text-enabled
-            onClick={() => {
-              const url = new URL(window.location.href)
-              url.searchParams.set("view", "archive")
-              window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
-              setViewMode("archive")
-            }}
-          ></calcite-action>
-        )}
-
         <calcite-dropdown slot="user" placement="bottom-end">
           <calcite-navigation-user
             slot="trigger"
@@ -305,6 +289,21 @@ export function App() {
           ></calcite-navigation-user>
 
           <calcite-dropdown-group selection-mode="none">
+            
+            {/* View Past Reports: completely removed for normal users (only visible to Admin & Employee) */}
+            {currentUser?.role !== "user" && (
+              <calcite-dropdown-item
+                icon-start="files"
+                onClick={() => {
+                  const url = new URL(window.location.href)
+                  url.searchParams.set("view", "archive")
+                  window.history.pushState({}, "", `${url.pathname}?${url.searchParams.toString()}`)
+                  setViewMode("archive")
+                }}
+              >
+                View Past Reports
+              </calcite-dropdown-item>
+            )}
 
             {/* Admin Control: ONLY visible to Admin users, positioned under user dropdown menu */}
             {currentUser?.role === "admin" && (
