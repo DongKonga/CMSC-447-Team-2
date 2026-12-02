@@ -8,9 +8,13 @@ import "@arcgis/map-components/components/arcgis-popup"
 import "@arcgis/map-components/components/arcgis-search"
 import "@arcgis/map-components/components/arcgis-zoom"
 import "@arcgis/charts-components/components/arcgis-chart"
+import "@esri/calcite-components/components/calcite-dropdown"
+import "@esri/calcite-components/components/calcite-dropdown-group"
+import "@esri/calcite-components/components/calcite-dropdown-item"
 import "@esri/calcite-components/components/calcite-shell"
 import "@esri/calcite-components/components/calcite-navigation"
 import "@esri/calcite-components/components/calcite-navigation-logo"
+import "@esri/calcite-components/components/calcite-navigation-user"
 import "@esri/calcite-components/components/calcite-action"
 
 // Import modules and types from the SDK's core API
@@ -305,24 +309,22 @@ export function App() {
           ></calcite-action>
         )}
 
-        <calcite-action
-          slot="content-end"
-          icon="user"
-          text={
-            currentUser?.displayName || currentUser?.username
-              ? `${currentUser.displayName || currentUser.username} (${currentUser.role || "user"})`
-              : "Account"
-          }
-          text-enabled
-        ></calcite-action>
+        <calcite-dropdown slot="user" placement="bottom-end">
+          <calcite-navigation-user
+            slot="trigger"
+            full-name={currentUser?.displayName ? currentUser.displayName : ""}
+            username={currentUser?.username ? "@" + currentUser.username : ""}
+          ></calcite-navigation-user>
 
-        <calcite-action
-          slot="content-end"
-          icon="sign-out"
-          text="Log Out"
-          text-enabled
-          onClick={handleLogout}
-        ></calcite-action>
+          <calcite-dropdown-group selection-mode="none">
+            <calcite-dropdown-item
+              icon-start="sign-out"
+              onClick={handleLogout}
+            >
+              Log Out
+            </calcite-dropdown-item>
+          </calcite-dropdown-group>
+        </calcite-dropdown>
       </calcite-navigation>
 
       {/* The Map component fits to the size of the parent element  */}
