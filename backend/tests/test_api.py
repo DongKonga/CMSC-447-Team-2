@@ -225,11 +225,19 @@ def test_upload_and_download_inspection_pdf():
     assert dl_res.headers["content-type"] == "application/pdf"
     assert "inline" in dl_res.headers["content-disposition"]
 
-    # 5. Download PDF (attachment)
+    # 5. Download PDF (attachment via header and via ?token= query param)
     dl_att = client.get(f"/api/v1/inspections/{report_id}/pdf?download=true", headers=headers)
     assert dl_att.status_code == 200
     assert dl_att.content == fake_pdf
+    assert dl_att.headers["content-type"] == "application/octet-stream"
     assert "attachment" in dl_att.headers["content-disposition"]
+
+    raw_token = headers["Authorization"].split(" ", 1)[1]
+    dl_query = client.get(f"/api/v1/inspections/{report_id}/pdf?download=true&token={raw_token}")
+    assert dl_query.status_code == 200
+    assert dl_query.content == fake_pdf
+    assert dl_query.headers["content-type"] == "application/octet-stream"
+    assert "attachment" in dl_query.headers["content-disposition"]
 
 
 def test_upload_pdf_nonexistent_inspection_returns_404():

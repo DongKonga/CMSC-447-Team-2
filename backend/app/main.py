@@ -33,7 +33,7 @@ from typing import Optional
 
 # FastAPI is the main framework.
 # HTTPException lets us send back errors like "404 Not Found" properly.
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile
 
 # CORS middleware
 from fastapi.middleware.cors import CORSMiddleware
@@ -188,15 +188,12 @@ def extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
     return None
 
 
-def get_current_session_user(authorization: Optional[str] = Header(None)):
+def _resolve_user_from_token(token: Optional[str]):
     """
-    Validate the caller's Bearer session token against PostgreSQL.
-    Because user_sessions references users(user_id) ON DELETE CASCADE,
-    deleted users are immediately rejected with 401 Unauthorized, and
-    demoted users immediately receive their updated role.
+    Validate an opaque session token against PostgreSQL user_sessions JOIN users.
+    Immediately rejects with 401 if token is missing/expired or user was deleted.
     """
     ensure_tables()
-    token = extract_bearer_token(authorization)
     if not token:
         raise HTTPException(
             status_code=401,
@@ -222,6 +219,11 @@ def get_current_session_user(authorization: Optional[str] = Header(None)):
         )
 
     return user_row
+
+
+def get_current_session_user(authorization: Optional[str] = Header(None)):
+    """Validate the caller's Bearer session token from the Authorization header."""
+    return _resolve_user_from_token(extract_bearer_token(authorization))
 
 
 def require_staff(current_user: dict = Depends(get_current_session_user)):
@@ -462,13 +464,24 @@ async def upload_inspection_pdf(
 def get_inspection_pdf(
     report_id: int,
     download: bool = False,
-    _staff: dict = Depends(require_staff),
+    token: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
 ):
     """
     Download or stream the inspection report PDF.
-    - If download=False (default): Content-Disposition is inline (renders natively in browser / iPad / iframe).
-    - If download=True: Content-Disposition is attachment (triggers immediate download dialog).
+    Accepts Authorization Bearer header or ?token=... query param for direct browser downloads.
+    - If download=False (default): Content-Disposition is inline and Content-Type is application/pdf.
+    - If download=True: Content-Disposition is attachment and Content-Type is application/octet-stream
+      so iPadOS/iOS Safari downloads the file instead of opening an inline preview tab.
     """
+    session_token = extract_bearer_token(authorization) or token
+    current_user = _resolve_user_from_token(session_token)
+    if current_user["role"] not in ("admin", "employee"):
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Staff (Employee or Admin) privileges required.",
+        )
+
     ensure_tables()
     with get_connection() as conn:
         row = conn.execute(
@@ -480,13 +493,22 @@ def get_inspection_pdf(
         raise HTTPException(status_code=404, detail="PDF for this inspection report not found")
 
     filename = row["file_name"] or f"Inspection_{report_id}.pdf"
-    disposition_type = "attachment" if download else "inline"
+    if download:
+        return Response(
+            content=bytes(row["pdf_data"]),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
 
     return Response(
         content=bytes(row["pdf_data"]),
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'{disposition_type}; filename="{filename}"',
+            "Content-Disposition": f'inline; filename="{filename}"',
             "Cache-Control": "public, max-age=3600",
         },
     )
