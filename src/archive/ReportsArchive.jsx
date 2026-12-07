@@ -559,7 +559,7 @@ export function ReportsArchive({ onBackToMap, currentUser }) {
                 <p className="empty-description">
                   Inspection reports will automatically appear here once completed.
                   Go to the campus map, select any stormwater facility, click <strong>"Conduct Inspection Report"</strong>,
-                  and click <strong>"Save Report"</strong> or <strong>"Export to PDF"</strong>.
+                  and click <strong>"Save Report"</strong>.
                 </p>
                 <button
                   type="button"

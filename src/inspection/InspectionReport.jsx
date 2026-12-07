@@ -232,7 +232,7 @@ export function InspectionReport({ bmpAttributes, onBackToMap, currentUser }) {
     }));
   };
 
-  // Export to PDF using pdf-lib
+  // Download PDF directly using pdf-lib (does not save to Reports Archive)
   const handleExportPDF = async () => {
     setIsExportingPdf(true);
     try {
@@ -243,7 +243,6 @@ export function InspectionReport({ bmpAttributes, onBackToMap, currentUser }) {
         photos,
       });
 
-      const blob = new Blob([pdfBytes], { type: "application/pdf" });
       const downloadBlob = new Blob([pdfBytes], { type: "application/octet-stream" });
       const url = URL.createObjectURL(downloadBlob);
 
@@ -256,24 +255,7 @@ export function InspectionReport({ bmpAttributes, onBackToMap, currentUser }) {
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 60000);
 
-      // Automatically archive exported report & PDF
-      const reportPayload = {
-        id: reportRecordId,
-        bmpId: bmpData.BMP_ID || bmpData.Facility_N || "BMP",
-        facilityType: bmpData.Facility_T || "Stormwater Facility",
-        category: selectedCategoryKey,
-        categoryTitle: activeCategory.title,
-        date: formData.date,
-        inspector: formData.inspectorName,
-        verificationStatus: formData.verificationStatus,
-        photosCount: photos.length,
-        photos: photos.map((p) => ({ name: p.name, caption: p.caption })),
-        formData: { ...formData },
-        bmpData: { ...bmpData },
-        savedAt: new Date().toISOString(),
-      };
-      await saveReportArchive(reportPayload, blob);
-      setSaveStatus("PDF exported and saved to Reports Archive!");
+      setSaveStatus("PDF downloaded to your device!");
       setTimeout(() => setSaveStatus(null), 5000);
     } catch (err) {
       console.error("Failed to generate PDF:", err);
@@ -366,9 +348,9 @@ export function InspectionReport({ bmpAttributes, onBackToMap, currentUser }) {
             disabled={isExportingPdf}
           >
             <span className="material-symbols-outlined">
-              {isExportingPdf ? "hourglass_empty" : "picture_as_pdf"}
+              {isExportingPdf ? "hourglass_empty" : "download"}
             </span>
-            <span>{isExportingPdf ? "Generating PDF..." : "Export to PDF"}</span>
+            <span>{isExportingPdf ? "Generating PDF..." : "Download PDF"}</span>
           </button>
 
           <button
@@ -1054,9 +1036,9 @@ export function InspectionReport({ bmpAttributes, onBackToMap, currentUser }) {
               disabled={isExportingPdf}
             >
               <span className="material-symbols-outlined">
-                {isExportingPdf ? "hourglass_empty" : "picture_as_pdf"}
+                {isExportingPdf ? "hourglass_empty" : "download"}
               </span>
-              <span>{isExportingPdf ? "Generating PDF..." : "Export to PDF"}</span>
+              <span>{isExportingPdf ? "Generating PDF..." : "Download PDF"}</span>
             </button>
             <button
               type="button"
